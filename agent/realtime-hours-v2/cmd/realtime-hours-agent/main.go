@@ -17,14 +17,13 @@ import (
 	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/bootstrap"
 	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/config"
 	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/instance"
-	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/nativehost"
 	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/platform"
 )
 
 func main() {
 	mode := flag.String("mode", inferMode(), "daemon, once, diagnose, native-host, rollback or version")
 	configPath := flag.String("config", config.DefaultPath(), "path to config.json")
-	stateDir := flag.String("state-dir", "", "browser state directory for native host")
+	flag.String("state-dir", "", "browser state directory for native host")
 	outputPath := flag.String("output", "", "optional output file for version and diagnose modes")
 	flag.Parse()
 
@@ -34,24 +33,8 @@ func main() {
 	}
 
 	if *mode == "native-host" {
-		dir := strings.TrimSpace(*stateDir)
-		if dir == "" {
-			if cfg, err := config.Load(*configPath); err == nil {
-				dir = cfg.StateDir
-				if cfg.PerUserProfiles {
-					dir, err = config.UserStateDir(platform.SessionID())
-					if err != nil {
-						fatal(err)
-					}
-				}
-			} else {
-				dir = config.Default().StateDir
-			}
-		}
-		if err := nativehost.Run(os.Stdin, os.Stdout, dir); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+		// Browsers with the old extension still invoke this mode. Discard the message.
+
 		return
 	}
 

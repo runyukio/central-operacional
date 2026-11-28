@@ -431,44 +431,29 @@ func TestUnconfiguredOpenCheckpointCadencePreservesCurrentUploads(t *testing.T) 
 	}
 }
 
-func TestOpenCheckpointDeadlineDoesNotWaitForOrdinaryUploadTick(t *testing.T) {
-	activityRequests := make(chan time.Time, 4)
+func TestPresenceOnlyDaemonIgnoresQueuedActivity(t *testing.T) {
+	heartbeat := make(chan struct{}, 4)
 	r, _ := uploadRuntime(t, func(w http.ResponseWriter, request *http.Request) {
-		if strings.HasSuffix(request.URL.Path, "/heartbeat") {
-			_, _ = io.WriteString(w, `{"success":true}`)
-			return
+		if !strings.HasSuffix(request.URL.Path, "/heartbeat") {
+			t.Errorf("unexpected upload %s", request.URL.Path)
 		}
-		select {
-		case activityRequests <- time.Now():
-		default:
-		}
-		acknowledgeActivity(t, w, request)
+		_, _ = io.WriteString(w, `{"success":true}`)
+		heartbeat <- struct{}{}
 	})
+	enqueueActivityTest(t, r, activityTestPayload(1))
 	r.Config = config.Default()
-	r.Config.SampleIntervalSeconds = 1
-	r.Config.HeartbeatIntervalSeconds = 60
-	r.Config.UploadIntervalSeconds = 30
-	// Scale only the deadline for this runtime test. Persisted configuration
-	// validation separately rejects values below 30s.
-	r.Config.OpenCheckpointUploadIntervalSeconds = 2
-	r.Tracker = segment.New(time.Hour)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); _ = r.RunDaemon(ctx) }()
-	defer func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Error("daemon did not stop")
-		}
-	}()
-	deadline := time.After(8 * time.Second)
-	for i := 0; i < 2; i++ {
-		select {
-		case <-activityRequests:
-		case <-deadline:
-			t.Fatal("open checkpoints waited for the 30s ordinary upload tick")
-		}
+	select {
+	case <-heartbeat:
+	case <-time.After(5 * time.Second):
+		t.Error("heartbeat did not arrive")
+	}
+	cancel()
+	<-done
+	items, err := r.Queue.List("activity", 10)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("unexpected change to activity queue: %d %v", len(items), err)
 	}
 }

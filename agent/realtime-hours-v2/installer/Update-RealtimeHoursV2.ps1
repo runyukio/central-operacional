@@ -7,7 +7,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$ExpectedVersion = '1.0.0-alpha.3'
+$ExpectedVersion = '1.0.0-alpha.4'
 $TaskName = 'Central Operacional - Realtime Hours V2'
 
 function Read-UpdateManifest {
@@ -28,7 +28,7 @@ function Read-UpdateManifest {
   }
   $policy = $release.activityUploadPolicy
   if ($policy.sampleIntervalSeconds -ne 2 -or $policy.heartbeatIntervalSeconds -ne 60 -or
-      $policy.uploadIntervalSeconds -ne 30 -or $policy.openCheckpointUploadIntervalSeconds -ne 240) {
+      $policy.uploadIntervalSeconds -ne 30 -or $policy.openCheckpointUploadIntervalSeconds -ne 0) {
     throw 'A politica do pacote difere da configuracao aprovada.'
   }
   return $release
@@ -156,7 +156,7 @@ try {
     throw 'A credencial do perfil existente nao foi encontrada. Nenhum cadastro novo sera criado.'
   }
   $candidate = Join-Path $StageDir 'RealtimeHoursAgentV2.exe'
-  if (-not $PSCmdlet.ShouldProcess($InstallDir, 'Aplicar alpha.3 e checkpoint de 240 segundos, preservando a tarefa e as credenciais')) { return }
+  if (-not $PSCmdlet.ShouldProcess($InstallDir, 'Aplicar captura somente de presenca, preservando a tarefa e as credenciais')) { return }
   if ((Invoke-VersionProbe -Exe $candidate -OutputPath $versionOutput) -ne $ExpectedVersion) { throw 'Versao inesperada do executavel de atualizacao.' }
 
   $BackupDir = Join-Path $InstallDir ('.update-backup.' + $suffix)
@@ -175,7 +175,7 @@ try {
     }
   }
 
-  $configuration | Add-Member -NotePropertyName openCheckpointUploadIntervalSeconds -NotePropertyValue 240 -Force
+  $configuration | Add-Member -NotePropertyName openCheckpointUploadIntervalSeconds -NotePropertyValue 0 -Force
   $metadata = Get-Content -LiteralPath $MetadataPath -Raw | ConvertFrom-Json
   $metadata | Add-Member -NotePropertyName installedVersion -NotePropertyValue $ExpectedVersion -Force
   $metadata | Add-Member -NotePropertyName updatedAt -NotePropertyValue ([DateTimeOffset]::UtcNow.ToString('o')) -Force
@@ -201,7 +201,7 @@ try {
         $confirmed = $status.agentVersion -eq $ExpectedVersion -and $status.windowsUser -eq $session.WindowsUser -and
           $status.sessionId -eq $session.SessionId -and $status.credentialOk -and
           $status.sampleIntervalSeconds -eq 2 -and $status.heartbeatIntervalSeconds -eq 60 -and
-          $status.uploadIntervalSeconds -eq 30 -and $status.openCheckpointUploadIntervalSeconds -eq 240 -and
+          $status.uploadIntervalSeconds -eq 30 -and $status.openCheckpointUploadIntervalSeconds -eq 0 -and
           ([DateTimeOffset]::Parse([string]$status.lastSampleAt) -ge $updateStarted) -and
           ([DateTimeOffset]::Parse([string]$status.lastHeartbeatAckAt) -ge $updateStarted)
       } catch { $confirmed = $false }

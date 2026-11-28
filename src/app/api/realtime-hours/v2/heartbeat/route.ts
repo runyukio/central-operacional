@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
-import { heartbeatPayloadSchema, normalizeDomain } from "@/lib/realtime-hours-v2/contract";
+import { heartbeatPayloadSchema } from "@/lib/realtime-hours-v2/contract";
 import { publishPresenceToCentral } from "@/lib/realtime-hours-v2/central-presence-bridge";
 import { authenticateDeviceRequest } from "@/lib/realtime-hours-v2/device-auth";
 import { dateWithinWindow, parseJsonText, readRequestTextWithLimit } from "@/lib/realtime-hours-v2/request";
@@ -29,7 +29,6 @@ export async function POST(request: Request) {
   if (!dateWithinWindow(capturedAt, { futureMs: 5 * 60_000, pastMs: 14 * 24 * 60 * 60_000 })) {
     return NextResponse.json({ success: false, error: "capturedAt fora da janela permitida." }, { status: 400 });
   }
-  const domain = value.currentType === "WEB" ? normalizeDomain(value.currentDomain) : null;
   const resolvedWbLogin = value.wbLogin || auth.device.wbLogin || null;
 
   await prisma.$transaction(async (tx) => {
@@ -60,8 +59,8 @@ export async function POST(request: Request) {
         "sourceType", "domain", "detectionMethod", "agentVersion", "createdAt", "updatedAt"
       ) VALUES (
         ${auth.device.id}, ${capturedAt}, ${value.sessionState}, ${value.idleSeconds},
-        ${value.activeProcessName || null}, ${value.currentType || null}, ${domain},
-        ${value.detectionMethod || null}, ${value.agentVersion}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        ${value.activeProcessName || null}, NULL, NULL,
+        NULL, ${value.agentVersion}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
       )
       ON CONFLICT ("deviceId") DO UPDATE SET
         "capturedAt" = EXCLUDED."capturedAt",

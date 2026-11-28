@@ -6,7 +6,7 @@ param(
   [string]$EnrollmentCode,
   [string]$EnrollmentFile,
   [string]$BaseUrl = "https://eastriverbrasil.com",
-  [ValidateRange(0, 1800)][int]$OpenCheckpointUploadIntervalSeconds = 240,
+  [ValidateRange(0, 1800)][int]$OpenCheckpointUploadIntervalSeconds = 0,
   [string]$InstallDir = "$env:ProgramData\CentralOperacional\RealtimeHoursV2"
 )
 
@@ -15,7 +15,7 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 if ($OpenCheckpointUploadIntervalSeconds -gt 0 -and $OpenCheckpointUploadIntervalSeconds -lt 30) { throw 'O intervalo de checkpoint deve ser zero ou pelo menos 30 segundos.' }
 
-$ExpectedVersion = "1.0.0-alpha.3"
+$ExpectedVersion = "1.0.0-alpha.4"
 $TaskName = "Central Operacional - Realtime Hours V2"
 $HostName = "com.centraloperacional.realtimehours.v2"
 $LegacyHostName = "com.eastriver.realtime_hours"

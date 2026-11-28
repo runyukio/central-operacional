@@ -44,7 +44,7 @@ try {
   $logFile = Join-Path $logDir ('install-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
   Start-Transcript -LiteralPath $logFile -Force | Out-Null
   Write-Host 'Instalando captura de dominios e envio para a Central...'
-  $checkpointInterval = 240
+  $checkpointInterval = 0
   if ($null -ne $release.PSObject.Properties['activityUploadPolicy']) {
     $checkpointInterval = [int]$release.activityUploadPolicy.openCheckpointUploadIntervalSeconds
   }

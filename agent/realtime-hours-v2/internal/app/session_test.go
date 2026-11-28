@@ -115,18 +115,7 @@ func TestNetworkWaitDoesNotStopLocalSampling(t *testing.T) {
 		cancel()
 		t.Fatal("upload did not begin")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	checkpointed := false
-	for time.Now().Before(deadline) {
-		r.queueMu.Lock()
-		items, _ := r.Queue.List("activity", 10)
-		r.queueMu.Unlock()
-		if len(items) > 0 {
-			checkpointed = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	time.Sleep(1100 * time.Millisecond)
 	unblock()
 	cancel()
 	select {
@@ -134,7 +123,8 @@ func TestNetworkWaitDoesNotStopLocalSampling(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("daemon did not stop")
 	}
-	if !checkpointed {
-		t.Fatal("network wait prevented local checkpoints")
+	items, err := r.Queue.List("activity", 10)
+	if err != nil || len(items) != 0 {
+		t.Fatal("presence-only capture created activity checkpoints")
 	}
 }

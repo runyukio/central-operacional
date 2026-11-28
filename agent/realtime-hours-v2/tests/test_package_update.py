@@ -52,7 +52,7 @@ class UpdatePackageTest(unittest.TestCase):
             self.assertFalse(any(b'PRIVATE-DO-NOT-PACK' in archive.read(name) for name in archive.namelist()))
             manifest = json.loads(archive.read('update-release.json'))
             self.assertEqual(manifest['kind'], 'realtime-hours-v2-update')
-            self.assertEqual(manifest['activityUploadPolicy']['openCheckpointUploadIntervalSeconds'], 240)
+            self.assertEqual(manifest['activityUploadPolicy']['openCheckpointUploadIntervalSeconds'], 0)
             self.assertEqual(manifest['activityUploadPolicy']['heartbeatIntervalSeconds'], 60)
             self.assertFalse(manifest['remoteExecutableDownload'])
             self.assertTrue(manifest['windowsPilotRequired'])

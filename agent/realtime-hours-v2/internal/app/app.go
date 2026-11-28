@@ -18,11 +18,11 @@ import (
 	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/queue"
 	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/secret"
 	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/segment"
-	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/state"
+
 	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/transport"
 )
 
-const Version = "1.0.0-alpha.3"
+const Version = "1.0.0-alpha.4"
 
 type Runtime struct {
 	Config                       config.Config
@@ -145,35 +145,6 @@ func (r *Runtime) RunDaemon(ctx context.Context) error {
 	defer sampleTicker.Stop()
 	defer heartbeatTicker.Stop()
 	defer uploadTicker.Stop()
-	// A separate deadline avoids adding another ordinary upload tick to an
-	// explicitly chosen open-checkpoint visibility budget.
-	var checkpointTimer *time.Timer
-	var checkpointDeadline <-chan time.Time
-	if r.Config.OpenCheckpointUploadIntervalSeconds > 0 {
-		first := time.Duration(r.Config.OpenCheckpointUploadIntervalSeconds) * time.Second
-		if upload := time.Duration(r.Config.UploadIntervalSeconds) * time.Second; upload > 0 && upload < first {
-			first = upload
-		}
-		checkpointTimer = time.NewTimer(first)
-		checkpointDeadline = checkpointTimer.C
-		r.openCheckpointUpdates = make(chan struct{}, 1)
-		defer checkpointTimer.Stop()
-	}
-	resetCheckpointDeadline := func(delay time.Duration) {
-		if checkpointTimer == nil {
-			return
-		}
-		if !checkpointTimer.Stop() {
-			select {
-			case <-checkpointTimer.C:
-			default:
-			}
-		}
-		if delay < time.Millisecond {
-			delay = time.Millisecond
-		}
-		checkpointTimer.Reset(delay)
-	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	pending := make(chan struct{}, 1)
 	workerDone := make(chan struct{})
@@ -193,9 +164,7 @@ func (r *Runtime) RunDaemon(ctx context.Context) error {
 				if err := r.flush(workerCtx, "heartbeat"); err != nil {
 					r.Logger.Printf("heartbeat retry pending: %v", err)
 				}
-				if err := r.flush(workerCtx, "activity"); err != nil {
-					r.Logger.Printf("activity retry pending: %v", err)
-				}
+
 			}
 		}
 	}()
@@ -204,14 +173,10 @@ func (r *Runtime) RunDaemon(ctx context.Context) error {
 	defer func() {
 		stopWorker()
 		<-workerDone
-		if closed := r.Tracker.Flush(lastObservation); closed != nil {
-			_ = r.enqueueActivity([]segment.Segment{*closed})
-		}
 		_ = r.enqueueOfflineHeartbeat(time.Now().UTC())
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = r.flush(shutdown, "heartbeat")
-		_ = r.flush(shutdown, "activity")
 		r.writeStatus(lastObservation)
 	}()
 	observe := func() {
@@ -220,14 +185,6 @@ func (r *Runtime) RunDaemon(ctx context.Context) error {
 		if err != nil {
 			r.Logger.Printf("sample context error: %v", err)
 			return
-		}
-		records := observedSegments(r.Tracker, current, lastObservation, now, time.Duration(r.Config.SampleIntervalSeconds)*3*time.Second)
-		openEventID := ""
-		if open := r.Tracker.Snapshot(now); open != nil {
-			openEventID = open.EventID
-		}
-		if err := r.enqueueObservedActivity(records, openEventID); err != nil {
-			r.Logger.Printf("checkpoint error: %v", err)
 		}
 		lastContext, lastObservation = current, now
 		r.writeStatus(now)
@@ -253,13 +210,7 @@ func (r *Runtime) RunDaemon(ctx context.Context) error {
 			requestUpload()
 		case <-uploadTicker.C:
 			requestUpload()
-		case <-checkpointDeadline:
-			requestUpload()
-			// A successful acknowledgement resets this to its exact deadline.
-			// Until then, preserve the retry cadence without a busy timer loop.
-			resetCheckpointDeadline(30 * time.Second)
-		case <-r.openCheckpointUpdates:
-			resetCheckpointDeadline(r.openCheckpointDelay())
+
 		}
 	}
 }
@@ -343,23 +294,7 @@ func (r *Runtime) RunOnce(ctx context.Context) error {
 	if err := r.enqueueHeartbeat(current, now); err != nil {
 		return err
 	}
-	r.Tracker.Update(current, now)
-	timer := time.NewTimer(time.Duration(r.Config.SampleIntervalSeconds) * time.Second)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-	}
-	if snapshot := r.Tracker.Snapshot(time.Now().UTC()); snapshot != nil {
-		if err := r.enqueueActivity([]segment.Segment{*snapshot}); err != nil {
-			return err
-		}
-	}
-	if err := r.flush(ctx, "heartbeat"); err != nil {
-		return err
-	}
-	return r.flush(ctx, "activity")
+	return r.flush(ctx, "heartbeat")
 }
 
 func (r *Runtime) SampleContext(now time.Time) (segment.Context, error) {
@@ -376,29 +311,6 @@ func (r *Runtime) SampleContext(now time.Time) (segment.Context, error) {
 	processName := strings.ToLower(strings.TrimSpace(foreground.ProcessName))
 	if processName == "" {
 		return segment.Context{Type: segment.TypeUnknown, Method: "foreground-process"}, nil
-	}
-	browser := state.NormalizeBrowser(processName)
-	if browser != "" {
-		browserState, fresh, readErr := state.ReadFresh(
-			r.Config.StateDir,
-			browser,
-			now.UTC(),
-			time.Duration(r.Config.BrowserStateMaxAgeSeconds)*time.Second,
-		)
-		if readErr != nil {
-			r.Logger.Printf("read browser state error: %v", readErr)
-		}
-		if fresh && browserState.Private {
-			return segment.Context{Type: segment.TypePrivate, Application: processName, Method: "browser-extension"}, nil
-		}
-		if fresh {
-			return segment.Context{
-				Type:        segment.TypeWeb,
-				Application: processName,
-				Domain:      browserState.Domain,
-				Method:      "browser-extension",
-			}, nil
-		}
 	}
 	return segment.Context{Type: segment.TypeApp, Application: processName, Method: "foreground-process"}, nil
 }
@@ -453,17 +365,17 @@ func (r *Runtime) enqueueHeartbeat(current segment.Context, now time.Time) error
 		stateValue = "IDLE"
 	}
 	payload := HeartbeatPayload{
-		SchemaVersion:   2,
-		AgentVersion:    Version,
-		CapturedAt:      now.UTC(),
-		Hostname:        r.Hostname,
-		WindowsUser:     r.User,
-		WBLogin:         r.User,
-		SessionState:    stateValue,
-		IdleSeconds:     int(foreground.IdleFor.Round(time.Second).Seconds()),
-		ActiveProcess:   foreground.ProcessName,
-		CurrentType:     string(current.Type),
-		CurrentDomain:   current.Domain,
+		SchemaVersion: 2,
+		AgentVersion:  Version,
+		CapturedAt:    now.UTC(),
+		Hostname:      r.Hostname,
+		WindowsUser:   r.User,
+		WBLogin:       r.User,
+		SessionState:  stateValue,
+		IdleSeconds:   int(foreground.IdleFor.Round(time.Second).Seconds()),
+		ActiveProcess: foreground.ProcessName,
+		CurrentType:   string(current.Type),
+
 		DetectionMethod: current.Method,
 	}
 	_, err := r.Queue.Upsert("heartbeat", "current", payload)

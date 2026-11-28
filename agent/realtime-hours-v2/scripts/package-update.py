@@ -13,11 +13,11 @@ POLICY = {
     "sampleIntervalSeconds": 2,
     "heartbeatIntervalSeconds": 60,
     "uploadIntervalSeconds": 30,
-    "openCheckpointUploadIntervalSeconds": 240,
+    "openCheckpointUploadIntervalSeconds": 0,
     "batchMaxRecords": 500,
     "batchMaxBytes": 512 * 1024,
 }
-VERSION = "1.0.0-alpha.3"
+VERSION = "1.0.0-alpha.4"
 
 
 def verify_windows_binary(data):
@@ -45,7 +45,7 @@ def make_update_package(root, binary, output, commit):
     files["RealtimeHoursAgentV2.exe"] = data
     files["ATUALIZAR-REALTIME-HOURS-V2.bat"] = (
         installer / "ATUALIZAR-REALTIME-HOURS-V2.bat.in").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-    files["LEIA-ME.txt"] = """ATUALIZACAO DO COLETOR V2 - 1.0.0-alpha.3
+    files["LEIA-ME.txt"] = """ATUALIZACAO DO COLETOR V2 - 1.0.0-alpha.4
 
 Este kit atualiza somente a instalacao V2 existente por perfil Windows.
 Nao inclui autorizacao de cadastro, token ou credencial nova.
@@ -59,10 +59,7 @@ Nao atualiza computadores automaticamente e nao baixa/executa programas remotos.
 5. Aceite a elevacao de administrador. A instalacao existente deve estar ativa.
 6. Aguarde a confirmacao de versao, politica e presenca na sessao atual.
 
-A captura local continua a cada 2 segundos; presenca, a cada 60 segundos.
-Atividades encerradas seguem o despacho normal de 30 segundos.
-O intervalo aberto e enviado em 4 minutos por prazo proprio, sem outro tick de 30 segundos.
-A tela atualiza em ate 1 minuto. Rede/falhas podem aumentar o atraso; a fila preserva os dados.
+A presenca continua a cada 60 segundos. O coletor nao envia intervalos de atividade nem dominios.
 
 A troca usa backup local e substituicao atomica dos arquivos. Em falha de confirmacao,
 o script tenta restaurar arquivos/configuracao anteriores e reiniciar a tarefa.

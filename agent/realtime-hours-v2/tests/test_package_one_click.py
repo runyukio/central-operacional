@@ -52,7 +52,7 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(json.loads(archive.read('enrollment.json'))['mode'], 'fleet')
             self.assertEqual(json.loads(archive.read('release.json'))['activityUploadPolicy'], {
                 'sampleIntervalSeconds': 2, 'heartbeatIntervalSeconds': 60,
-                'uploadIntervalSeconds': 30, 'openCheckpointUploadIntervalSeconds': 240,
+                'uploadIntervalSeconds': 30, 'openCheckpointUploadIntervalSeconds': 0,
                 'batchMaxRecords': 500, 'batchMaxBytes': 512 * 1024})
             self.assertIn('sem limite de quantidade', archive.read('LEIA-ME.txt').decode())
             self.assertNotIn('ainda nao aparecem', archive.read('LEIA-ME.txt').decode())
