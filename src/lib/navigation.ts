@@ -44,7 +44,7 @@ export const navSections: NavSection[] = [
       { label: "Central Operacional", href: "/central-operacional", icon: "LayoutDashboard", roles: rolesWithCapability("CENTRAL") },
       { label: "Real Time", href: "/real-time", icon: "MonitorCog", roles: rolesWithCapability("REALTIME_QUEUES") },
       { label: "Captura de Horas", href: "/captura-horas", icon: "Clock", roles: rolesWithCapability("CAPTURE") },
-      { label: "Atividades", href: "/captura-horas/atividade", icon: "MonitorCog", roles: workstationActivityRoles },
+      { label: "Atividades", href: "/captura-horas/atividade", icon: "MonitorCog", roles: workstationActivityRoles, hidden: true },
       { label: "Necessidade", href: "/staff-cobertura", icon: "UsersRound", roles: rolesWithCapability("STAFF_COVERAGE") },
       { label: "Performance", href: "/performance", icon: "Trophy", roles: rolesWithCapability("PERFORMANCE") },
       { label: "Meus Dados", href: "/performance/meus-dados", icon: "ChartNoAxesCombined", roles: personalRoles }
@@ -69,7 +69,7 @@ export const navSections: NavSection[] = [
       { label: "Horas Operacionais", href: "/horas-operacionais", icon: "Clock", roles: rolesWithCapability("WORK_HOURS_VIEW") },
       { label: "Report de Turno", href: "/report-turno", icon: "ClipboardCheck", roles: shiftReportRoles },
       { label: "Esteiras", href: "/esteiras", icon: "KanbanSquare", roles: rolesWithCapability("PIPELINES") },
-      { label: "Mural", href: "/mural", icon: "Megaphone", roles: personalRoles },
+      { label: "Mural", href: "/mural", icon: "Megaphone", roles: personalRoles, hidden: true },
       { label: "Feedback Anônimo", href: "/feedback-anonimo", icon: "MessageCircleQuestion", roles: rolesWithCapability("FEEDBACK_SUBMIT") }
     ]
   },
@@ -159,7 +159,7 @@ export function canAccessPathForRole(pathname: string, userOrRole?: string | Per
     || pathname.startsWith("/captura-horas/atividade/")
     || pathname === "/api/realtime-hours/activity"
     || pathname.startsWith("/api/realtime-hours/activity/")
-  ) return canAccessRealtimeHoursActivity(permissionUser);
+  ) return false;
   if (pathname === "/captura-horas" || pathname.startsWith("/captura-horas/")) return canAccessRealtimeHoursCapture(permissionUser);
 
   const protectedItem = navItems.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));

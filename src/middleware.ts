@@ -10,6 +10,10 @@ import { isRetiredFeaturePath } from "@/lib/retired-features";
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
+  if (pathname === "/api/realtime-hours/activity" || pathname.startsWith("/api/realtime-hours/activity/") ||
+      pathname === "/captura-horas/atividade" || pathname.startsWith("/captura-horas/atividade/")) {
+    return new NextResponse(null, { status: 404 });
+  }
   if (isRetiredFeaturePath(pathname)) {
     const message = "A Rifa foi encerrada e removida do site.";
     const headers = { "Cache-Control": "no-store" };

@@ -1,10 +1,6 @@
 {
   "crons": [
     {
-      "path": "/api/cron/workstation-activity-maintenance",
-      "schedule": "27 * * * *"
-    },
-    {
       "path": "/api/cron/video-comments-operational-alerts",
       "schedule": "3 * * * *"
     },

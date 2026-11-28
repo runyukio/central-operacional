@@ -35,8 +35,8 @@ try {
     ActivitySampleSeconds = [int](Get-SetupValue $setup "activitySampleSeconds" 5)
     ActivityUploadSeconds = [int](Get-SetupValue $setup "activityUploadSeconds" 60)
     ActivityMaxSegmentSeconds = [int](Get-SetupValue $setup "activityMaxSegmentSeconds" 3600)
-    ActivityEnabled = [bool](Get-SetupValue $setup "activityEnabled" $true)
-    CaptureDomains = [bool](Get-SetupValue $setup "captureDomains" $true)
+    ActivityEnabled = [bool](Get-SetupValue $setup "activityEnabled" $false)
+    CaptureDomains = [bool](Get-SetupValue $setup "captureDomains" $false)
     IdentityConfidence = [string](Get-SetupValue $setup "identityConfidence" "MEDIUM")
     IdentitySource = [string](Get-SetupValue $setup "identitySource" "windows_user")
     RunNow = $true

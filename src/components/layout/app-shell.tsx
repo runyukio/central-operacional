@@ -135,7 +135,7 @@ export function AppShell({
     .filter((section) => section.items.length > 0);
   const navItems = navSections.flatMap((section) => section.items);
   const isCollaborator = role === "COLABORADOR";
-  const [notifications, setNotifications] = useState<HeaderNotification[]>([]);
+  const [allNotifications, setNotifications] = useState<HeaderNotification[]>([]);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [openNavSections, setOpenNavSections] = useState<Record<string, boolean>>({});
@@ -145,6 +145,7 @@ export function AppShell({
   const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
+  const notifications = allNotifications.filter((item) => !/^\/mural(?:[/?#]|$)/.test(item.href ?? ""));
   const unreadNotifications = notifications.filter((notification) => !notification.isRead).length;
 
   useEffect(() => {
@@ -585,7 +586,7 @@ export function AppShell({
                       notifications.map((notification) => (
                         <Link
                           key={notification.id}
-                          href={notification.href ?? "/mural"}
+                          href={notification.href ?? pathname}
                           onClick={() => {
                             void markNotificationRead(notification.id);
                             setNotificationOpen(false);

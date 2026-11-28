@@ -8,15 +8,16 @@ import { EmptyState, MetricPill, PageHeader, Panel, StatCard, StatusBadge } from
 import { cn } from "@/lib/utils";
 import { FormInput, IMPORT_PREVIEW_ROW_LIMIT, ImportIssueSummary, apiJson, coverageTerminology, currentOperationalDateInput, dateInputFromUtc, downloadFile, parseDateInput } from './shared';
 const AdsCapacityPanel = dynamic(() => import("./ads-capacity-panel").then((module) => module.AdsCapacityPanel), { loading: () => <p className="p-4 text-muted">Carregando planejamento ADS…</p> });
-export function StaffCoveragePage({ initialCanPlanAds = false }: { initialCanPlanAds?: boolean }) {
-  const initialRange = currentStaffCoverageWeekRange();
+const visibleCoverageViews = ["STAFF"] as const;
+
+export function StaffCoveragePage() {
   const staffInitialRange = currentMonthRemainingRange();
-  const [view, setView] = useState<"AGENTS" | "STAFF" | "ADS">("AGENTS");
+  const [view, setView] = useState<"AGENTS" | "STAFF" | "ADS">("STAFF");
   const [payload, setPayload] = useState<StaffCoverageResponse | null>(null);
   const [staffPayload, setStaffPayload] = useState<RequiredStaffCoverageResponse | null>(null);
   const [filters, setFilters] = useState({
-    startDate: initialRange.startDate,
-    endDate: initialRange.endDate,
+    startDate: staffInitialRange.startDate,
+    endDate: staffInitialRange.endDate,
     lob: "Todos",
     shift: "Todos",
     supervisor: "Todos",
@@ -184,7 +185,7 @@ export function StaffCoveragePage({ initialCanPlanAds = false }: { initialCanPla
         roleTitle: "Agente"
       }));
       setPage(1);
-      setView("AGENTS");
+      setView("STAFF");
       setAdsUpdateSummary(
         `Necessidade ADS atualizada: ${result.updatedRows} turno(s), AHT ${result.ahtSeconds.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}s ` +
         `(${result.ahtPeriod.startDate} a ${result.ahtPeriod.endDate}).`
@@ -218,7 +219,6 @@ export function StaffCoveragePage({ initialCanPlanAds = false }: { initialCanPla
   };
 
   const summary = payload?.summary;
-  const canPlanAds = payload?.permissions.canPlanAds ?? initialCanPlanAds;
   const rows = payload?.data ?? [];
   const lobs = optionList(view === "STAFF" ? staffPayload?.filters.lobs : payload?.filters.lobs, filters.lob);
   const supervisors = optionList(view === "STAFF" ? staffPayload?.filters.staff : payload?.filters.supervisors, filters.supervisor);
@@ -236,7 +236,7 @@ export function StaffCoveragePage({ initialCanPlanAds = false }: { initialCanPla
       />
 
       <div className="inline-flex rounded-xl border border-border bg-white p-1 shadow-sm">
-        {(["AGENTS", "STAFF", ...(canPlanAds ? ["ADS" as const] : [])] as const).map((item) => (
+        {visibleCoverageViews.map((item) => (
           <button
             key={item}
             onClick={() => changeRequiredView(item)}
@@ -886,18 +886,6 @@ function StaffCoverageSummaryList({ rows }: { rows: StaffCoverageSummaryRow[] })
       ))}
     </div>
   );
-}
-
-
-function currentStaffCoverageWeekRange() {
-  const anchor = parseDateInput(currentOperationalDateInput()) ?? new Date();
-  const weekday = anchor.getUTCDay();
-  const mondayOffset = weekday === 0 ? -6 : 1 - weekday;
-  const start = new Date(anchor);
-  start.setUTCDate(anchor.getUTCDate() + mondayOffset);
-  const end = new Date(start);
-  end.setUTCDate(start.getUTCDate() + 6);
-  return { startDate: dateInputFromUtc(start), endDate: dateInputFromUtc(end) };
 }
 
 

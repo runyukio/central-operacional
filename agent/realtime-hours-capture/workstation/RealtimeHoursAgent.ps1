@@ -1,9 +1,9 @@
 <#
-Central Operacional - Realtime Hours Workstation Agent 0.5.1
+Central Operacional - Realtime Hours Workstation Agent 0.5.2
 
 Runs silently in the interactive Windows session and sends:
 - workstation presence/idle heartbeat;
-- consolidated active domain/application intervals.
+- presence only; activity interval uploads are disabled.
 
 Privacy boundaries: no screenshots, keystrokes, clipboard, page content, typed text,
 full URL, query string or browser title are persisted or uploaded.
@@ -20,7 +20,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
-$AgentVersion = "0.5.1"
+$AgentVersion = "0.5.2"
 $DefaultRoot = Join-Path $env:ProgramData "CentralOperacional\RealtimeHoursAgent"
 if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = Join-Path $DefaultRoot "config.json" }
 $RootDir = Split-Path -Parent $ConfigPath
@@ -426,7 +426,7 @@ function Get-SanitizedDomain {
 }
 
 function Get-ActivityContext {
-  param([hashtable]$Config)
+  param([hashtable]$Config, [switch]$PresenceOnly)
   $idleSeconds = Get-IdleSeconds
   $threshold = Get-ConfigInt -Config $Config -Key "activeThresholdSeconds" -DefaultValue 300
   if (-not (Test-SessionUnlocked)) { return @{ sourceType = "LOCKED"; applicationName = ""; domain = ""; idleSeconds = $idleSeconds } }
@@ -436,7 +436,7 @@ function Get-ActivityContext {
   $processName = ([string]$window.processName).Trim().ToLowerInvariant()
   if ([string]::IsNullOrWhiteSpace($processName)) { return @{ sourceType = "UNKNOWN"; applicationName = ""; domain = ""; idleSeconds = $idleSeconds } }
 
-  if (Test-BrowserProcess -ProcessName $processName) {
+  if (-not $PresenceOnly -and (Test-BrowserProcess -ProcessName $processName)) {
     if (Test-PrivateBrowserWindow -Title ([string]$window.title)) {
       return @{ sourceType = "PRIVATE"; applicationName = $processName; domain = ""; idleSeconds = $idleSeconds }
     }
@@ -606,19 +606,13 @@ function Flush-QueueDirectory {
 function Flush-AllQueues {
   param([hashtable]$Config)
   Flush-QueueDirectory -Config $Config -SourceDirectory $QueueDir -FailedDirectory $FailedDir -Kind "presence"
-  Flush-QueueDirectory -Config $Config -SourceDirectory $ActivityQueueDir -FailedDirectory $ActivityFailedDir -Kind "activity"
 }
 
 function Send-Once {
   Initialize-AgentFolders
   $config = Get-Config
-  $context = Get-ActivityContext -Config $config
+  $context = Get-ActivityContext -Config $config -PresenceOnly
   Save-PresenceSnapshot -Config $config -Context $context
-  if (Get-ConfigBool -Config $config -Key "activityEnabled" -DefaultValue $true) {
-    Start-Segment -Context $context -At (Get-Date)
-    Start-Sleep -Seconds ([Math]::Max(3, [Math]::Min(30, (Get-ConfigInt -Config $config -Key "activitySampleSeconds" -DefaultValue 5))))
-    Save-ActivitySnapshot -Config $config -EndAt (Get-Date)
-  }
   Flush-AllQueues -Config $config
 }
 
@@ -628,7 +622,6 @@ function Start-Daemon {
   if (-not $script:AgentMutex.WaitOne(0, $false)) { Write-AgentLog -Level "WARN" -Message "Outra instancia do Agent ja esta em execucao."; return }
   Write-AgentLog -Message ("Agent {0} iniciado em modo silencioso." -f $AgentVersion)
   $lastHeartbeatAt = [datetime]::MinValue
-  $lastUploadAt = [datetime]::MinValue
 
   try {
     while ($true) {
@@ -637,34 +630,18 @@ function Start-Daemon {
       $now = Get-Date
       $sampleSeconds = [Math]::Max(3, [Math]::Min(30, (Get-ConfigInt -Config $config -Key "activitySampleSeconds" -DefaultValue 5)))
       $heartbeatSeconds = [Math]::Max(120, [Math]::Min(900, (Get-ConfigInt -Config $config -Key "heartbeatSeconds" -DefaultValue 120)))
-      $uploadSeconds = [Math]::Max(30, [Math]::Min(600, (Get-ConfigInt -Config $config -Key "activityUploadSeconds" -DefaultValue 60)))
-      $context = Get-ActivityContext -Config $config
-
       if (($now - $lastHeartbeatAt).TotalSeconds -ge $heartbeatSeconds) {
         try {
+          $context = Get-ActivityContext -Config $config -PresenceOnly
           Save-PresenceSnapshot -Config $config -Context $context
           Flush-QueueDirectory -Config $config -SourceDirectory $QueueDir -FailedDirectory $FailedDir -Kind "presence"
           $lastHeartbeatAt = $now
         } catch { Write-AgentLog -Level "WARN" -Message ("Ciclo de presenca com falha. {0}" -f $_.Exception.Message) }
       }
 
-      if (Get-ConfigBool -Config $config -Key "activityEnabled" -DefaultValue $true) {
-        try {
-          $segmentChanged = Update-Segment -Config $config -Context $context -At $now
-          if ($segmentChanged -or ($now - $lastUploadAt).TotalSeconds -ge $uploadSeconds) {
-            Save-ActivitySnapshot -Config $config -EndAt $now
-            Flush-QueueDirectory -Config $config -SourceDirectory $ActivityQueueDir -FailedDirectory $ActivityFailedDir -Kind "activity"
-            $lastUploadAt = $now
-          }
-        } catch { Write-AgentLog -Level "WARN" -Message ("Ciclo de atividade com falha. {0}" -f $_.Exception.Message) }
-      }
       Start-Sleep -Seconds $sampleSeconds
     }
   } finally {
-    try {
-      $config = Get-Config
-      Save-ActivitySnapshot -Config $config -EndAt (Get-Date)
-    } catch {}
     try { $script:AgentMutex.ReleaseMutex() | Out-Null; $script:AgentMutex.Dispose() } catch {}
     Write-AgentLog -Message "Agent encerrado."
   }
@@ -676,7 +653,7 @@ switch ($Mode) {
   "Flush" { Flush-AllQueues -Config (Get-Config) }
   "Diagnose" {
     $config = Get-Config
-    $context = Get-ActivityContext -Config $config
+    $context = Get-ActivityContext -Config $config -PresenceOnly
     [pscustomobject]@{
       AgentVersion = $AgentVersion
       Computer = $env:COMPUTERNAME

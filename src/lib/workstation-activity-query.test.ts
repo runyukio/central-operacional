@@ -10,14 +10,14 @@ const actor = { email: "activity-test@example.test", name: "Activity test", role
 const allowed = ["ADMIN", "GESTOR", "GERENTE", "SUPERVISOR", "WFM"];
 const denied = ["COLABORADOR", "QUALIDADE", "RH", "FINANCEIRO", "TI", "RTA", "POC", "COORDENADOR", "COORDINATOR", "CLIENT", "GLOBAL", "", "unknown"];
 
-test("only the five requested profiles can see the menu, page and API", () => {
+test("activity is hidden for every profile while its role policy is preserved", () => {
   for (const role of [...allowed, ...denied]) {
     const expected = allowed.includes(role);
     const viewer = { role, status: "ACTIVE" };
     assert.equal(canAccessRealtimeHoursActivity(viewer), expected, role);
-    assert.equal(getNavItems(viewer).some((item) => item.href === "/captura-horas/atividade"), expected, role);
+    assert.equal(getNavItems(viewer).some((item) => item.href === "/captura-horas/atividade"), false, role);
     for (const path of ["/captura-horas/atividade", "/captura-horas/atividade/detail", "/api/realtime-hours/activity", "/api/realtime-hours/activity/detail"]) {
-      assert.equal(canAccessPathForRole(path, viewer), expected, `${role}: ${path}`);
+      assert.equal(canAccessPathForRole(path, viewer), false, `${role}: ${path}`);
     }
   }
   for (const role of allowed) assert.equal(canAccessRealtimeHoursActivity({ role, status: "INACTIVE" }), false);

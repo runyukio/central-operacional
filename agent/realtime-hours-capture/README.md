@@ -1,56 +1,6 @@
-# Realtime Hours Capture 0.4.0
+# Captura de Horas da estação Windows
 
-Agente Windows da Central Operacional para captura silenciosa e transparente de presença, ociosidade e atividade da estação.
-
-## Fluxo
-
-```text
-Computador -> /api/realtime-hours/agent-snapshot -> presença e horas
-Computador -> /api/realtime-hours/agent-activity -> domínio/aplicativo e intervalo
-```
-
-O agente roda em segundo plano na sessão interativa do Windows. Não abre PowerShell, Prompt ou notificações durante o uso normal. A tarefa continua visível para TI no Agendador de Tarefas e no Gerenciador de Tarefas.
-
-## Transparência e privacidade
-
-A implantação deve ocorrer somente após comunicação formal aos colaboradores.
-
-O agente captura:
-
-- hostname, usuário Windows e WB/Login;
-- IP local, status da sessão e tempo ocioso;
-- aplicativo em primeiro plano;
-- domínio da aba ativa em navegador compatível;
-- início, fim e duração do intervalo;
-- versão do agente.
-
-O agente não captura:
-
-- tela, vídeo, teclado, senha, texto digitado ou clipboard;
-- conteúdo da página ou de e-mails;
-- URL completa, caminho, parâmetros ou título da página;
-- histórico anterior à instalação.
-
-Exemplo armazenado:
-
-```text
-chatgpt.com | 14:00 - 14:10 | 10 minutos
-```
-
-Em janela Incognito, InPrivate ou anônima, registra apenas `Navegação privada`, sem domínio.
-
-## Navegadores suportados no piloto
-
-A captura usa a API de acessibilidade do Windows para ler a barra de endereços da janela em primeiro plano. O valor é sanitizado em memória e somente o hostname é enviado.
-
-- Microsoft Edge
-- Google Chrome
-- Mozilla Firefox
-- Brave
-- Opera
-- Vivaldi
-
-Quando a barra não está acessível, o navegador é registrado como aplicativo, sem inventar domínio.
+A estação envia presença e ociosidade para `/api/realtime-hours/agent-snapshot`. O nome do processo ativo ajuda a identificar o bloqueio da sessão. A versão atual desliga a coleta de domínios, a criação de intervalos de atividade e o envio da fila de Atividades, inclusive com configurações antigas.
 
 ## Instalação de um clique
 
@@ -83,8 +33,8 @@ Configuração recomendada:
   "employeeId": "",
   "heartbeatSeconds": 120,
   "activeThresholdSeconds": 300,
-  "activityEnabled": true,
-  "captureDomains": true,
+  "activityEnabled": false,
+  "captureDomains": false,
   "activitySampleSeconds": 5,
   "activityUploadSeconds": 60,
   "activityMaxSegmentSeconds": 3600,
@@ -112,31 +62,6 @@ Tarefa criada:
 ```text
 Central Operacional - Realtime Hours Agent
 ```
-
-## Central Operacional
-
-Página:
-
-```text
-/captura-horas/atividade
-```
-
-Acesso:
-
-- Supervisor: somente colaboradores vinculados diretamente à sua equipe;
-- WFM: visão operacional;
-- Gestor, Coordenador e Gerente: visão gerencial;
-- Administrador: visão completa.
-
-A tela contém resumo de tempo monitorado, sites, aplicativos, inatividade, tela bloqueada, rankings e timeline por colaborador.
-
-## Retenção
-
-```env
-REALTIME_HOURS_ACTIVITY_RETENTION_DAYS=7
-```
-
-Padrão: 7 dias. Limite: 1 a 90 dias.
 
 ## Teste técnico
 

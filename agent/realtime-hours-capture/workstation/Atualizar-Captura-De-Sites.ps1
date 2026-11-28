@@ -1,5 +1,5 @@
 <#
-Central Operacional - Atualizacao da captura de dominios 0.5.1
+Central Operacional - Atualizacao da captura de dominios 0.5.2
 Preserva a configuracao e o token protegido da instalacao atual.
 #>
 
@@ -12,7 +12,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$AgentVersion = "0.5.1"
+$AgentVersion = "0.5.2"
 $TaskName = "Central Operacional - Realtime Hours Agent"
 $SourceAgent = Join-Path $PSScriptRoot "RealtimeHoursAgent.ps1"
 $TargetAgent = Join-Path $InstallDir "RealtimeHoursAgent.ps1"
@@ -173,7 +173,7 @@ if (-not (Test-Path $ConfigPath)) {
   throw "config.json nao encontrado. Esta atualizacao precisa de uma instalacao 0.4.0 ou 0.5.0 funcional."
 }
 if (-not (Test-Path $SourceAgent)) {
-  throw "RealtimeHoursAgent.ps1 0.5.1 nao encontrado no pacote."
+  throw "RealtimeHoursAgent.ps1 0.5.2 nao encontrado no pacote."
 }
 
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
@@ -192,7 +192,7 @@ try {
     throw "Nao foi possivel identificar o usuario interativo."
   }
 
-  Write-Host "Atualizando a captura de dominios para a versao $AgentVersion..." -ForegroundColor Cyan
+  Write-Host "Atualizando a captura de presenca para a versao $AgentVersion..." -ForegroundColor Cyan
   Write-Host "Usuario interativo: $interactiveUser" -ForegroundColor Cyan
 
   Stop-AgentInstances
@@ -212,7 +212,8 @@ try {
     $config[$property.Name] = $property.Value
   }
   $config["agentVersion"] = $AgentVersion
-  $config["captureDomains"] = $true
+  $config["captureDomains"] = $false
+  $config["activityEnabled"] = $false
   $config["domainCaptureEngine"] = "uia-multipattern-v2"
   $config["installedForUser"] = $interactiveUser
   $config["updatedAt"] = (Get-Date).ToUniversalTime().ToString("o")
@@ -256,7 +257,7 @@ try {
   $taskInfo = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction SilentlyContinue
 
   Set-Content -LiteralPath (Join-Path $InstallDir "domain-capture-update-success.txt") -Encoding UTF8 -Value @"
-Atualizacao da captura de dominios concluida.
+Atualizacao de presenca concluida.
 Data UTC: $((Get-Date).ToUniversalTime().ToString("o"))
 Computador: $env:COMPUTERNAME
 Usuario interativo: $interactiveUser
@@ -273,7 +274,7 @@ Token: preservado da instalacao anterior
   Write-Host "Versao: $AgentVersion" -ForegroundColor Green
   Write-Host "Processo unico: $($process.ProcessId)" -ForegroundColor Green
   Write-Host ""
-  Write-Host "Agora execute TESTAR-CAPTURA-DE-SITE.cmd." -ForegroundColor Cyan
+  Write-Host "Atividades desativadas. A captura de presenca continua ativa." -ForegroundColor Cyan
 } finally {
   try { Stop-Transcript | Out-Null } catch {}
 }

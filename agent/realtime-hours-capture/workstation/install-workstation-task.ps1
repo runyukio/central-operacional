@@ -11,8 +11,8 @@ param(
   [ValidateRange(3, 30)][int]$ActivitySampleSeconds = 5,
   [ValidateRange(30, 600)][int]$ActivityUploadSeconds = 60,
   [ValidateRange(300, 86400)][int]$ActivityMaxSegmentSeconds = 3600,
-  [bool]$ActivityEnabled = $true,
-  [bool]$CaptureDomains = $true,
+  [bool]$ActivityEnabled = $false,
+  [bool]$CaptureDomains = $false,
   [ValidateSet("HIGH", "MEDIUM", "LOW", "UNKNOWN")][string]$IdentityConfidence = "MEDIUM",
   [string]$IdentitySource = "windows_user",
   [string]$InstallDir = (Join-Path $env:ProgramData "CentralOperacional\RealtimeHoursAgent"),
@@ -22,7 +22,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
-$AgentVersion = "0.4.0"
+$AgentVersion = "0.5.2"
 $TaskName = "Central Operacional - Realtime Hours Agent"
 
 function Write-InstallMessage { param([string]$Message); if (-not $Silent) { Write-Host $Message } }
@@ -79,8 +79,8 @@ $configPath = Join-Path $InstallDir "config.json"
   employeeId = $EmployeeId.Trim()
   heartbeatSeconds = $HeartbeatSeconds
   activeThresholdSeconds = $ActiveThresholdSeconds
-  activityEnabled = [bool]$ActivityEnabled
-  captureDomains = [bool]$CaptureDomains
+  activityEnabled = $false
+  captureDomains = $false
   activitySampleSeconds = $ActivitySampleSeconds
   activityUploadSeconds = $ActivityUploadSeconds
   activityMaxSegmentSeconds = $ActivityMaxSegmentSeconds

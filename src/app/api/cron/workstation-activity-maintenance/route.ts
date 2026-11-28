@@ -1,5 +1,4 @@
 import { timingSafeEqual } from "node:crypto";
-import { maintainWorkstationActivity } from "@/lib/workstation-activity-maintenance";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -13,12 +12,5 @@ export async function GET(request: Request) {
   if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
     return Response.json({ success: false, error: "Não autorizado." }, { status: 401 });
   }
-  try {
-    const result = await maintainWorkstationActivity();
-    console.info("[activity/maintenance]", { deleted: result.deleted, batches: result.batches });
-    return Response.json(result);
-  } catch (error) {
-    console.error("[activity/maintenance]", error instanceof Error ? error.name : "MaintenanceError");
-    return Response.json({ success: false, error: "Manutenção de atividade não concluída; os envios continuam independentes." }, { status: 500 });
-  }
+  return Response.json({ success: true, enabled: false });
 }
