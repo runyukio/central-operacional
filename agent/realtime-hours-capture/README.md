@@ -1,6 +1,6 @@
 # Captura de Horas da estação Windows
 
-A estação envia presença e ociosidade para `/api/realtime-hours/agent-snapshot`. O nome do processo ativo ajuda a identificar o bloqueio da sessão. A versão atual desliga a coleta de domínios, a criação de intervalos de atividade e o envio da fila de Atividades, inclusive com configurações antigas.
+A estação envia presença e ociosidade para `/api/realtime-hours/agent-snapshot`. O agente envia amostras de presença em lotes a cada 10 minutos. Cada amostra mantém seu horário e sinal de bloqueio, sem nome de aplicativo nem título da janela. A versão atual desliga a coleta de domínios, a criação de intervalos de atividade e o envio da fila de Atividades, inclusive com configurações antigas.
 
 ## Instalação de um clique
 

@@ -109,11 +109,9 @@ export function MyRealtimeHoursPage() {
   useEffect(() => {
     void loadData();
     const refresh = () => { if (!document.hidden) void loadData(false, true); };
-    const timer = window.setInterval(refresh, 120_000);
-    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(refresh, 600_000);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
       requestRef.current?.abort();
       requestRef.current = null;
     };
@@ -144,7 +142,7 @@ export function MyRealtimeHoursPage() {
     <div className="space-y-4">
       <PageHeader
         title="Minhas Horas"
-        description="Horas por Shift Date (dia de início do turno), incluindo a madrugada. Atualização automática a cada 2 minutos."
+        description="Horas por Shift Date (dia de início do turno), incluindo a madrugada. Atualização automática a cada 10 minutos."
         icon={Clock}
         actions={
           <button type="button" onClick={() => void loadData(true)} disabled={refreshing || loading} className="premium-button inline-flex h-9 items-center gap-2 px-3 text-sm font-extrabold disabled:cursor-wait disabled:opacity-70">

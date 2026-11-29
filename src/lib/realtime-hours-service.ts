@@ -231,7 +231,8 @@ const realtimeHoursRecordSchema = z.object({
   isSessionActive: optionalBoolean(),
   isInputActive: optionalBoolean(),
   idleSeconds: optionalNonNegativeInt(86_400),
-  activeWindowTitle: optionalString(300),
+  originDeviceId: optionalString(120),
+  sampleCapturedAt: z.string().datetime({ offset: true }).optional(),
   activeProcessName: optionalString(120),
   lastActivityAt: optionalString(80),
   agentVersion: optionalString(40),
@@ -241,7 +242,7 @@ const realtimeHoursRecordSchema = z.object({
     if (typeof normalized === "string") return normalized.trim().toUpperCase();
     return normalized ?? "UNKNOWN";
   }, z.enum(identityConfidences).default("UNKNOWN"))
-}).passthrough();
+});
 
 export function validateRealtimeHoursImportToken(authorizationHeader?: string | null) {
   const configuredToken = process.env.REALTIME_HOURS_IMPORT_TOKEN?.trim();
@@ -1912,13 +1913,18 @@ function normalizeRecord(rawRecord: unknown, rowNumber: number, capturedAt: Date
     return { error: { rowNumber, error: "lastActivityAt inválido." } };
   }
 
+  const sampleAt = parsed.data.sampleCapturedAt ? new Date(parsed.data.sampleCapturedAt) : capturedAt;
+  if (sampleAt > capturedAt) return { error: { rowNumber, error: "Amostra posterior ao horário do lote." } };
+  const process = parsed.data.activeProcessName?.trim();
+  const presenceSignal = process ? (isRealtimeHoursLockScreen({ activeProcessName: process }) ? "lockapp" : "foreground") : null;
+
   return {
     record: {
       eventId: parsed.data.eventId ?? null,
       eventType: parsed.data.eventType ?? null,
       sessionId: parsed.data.sessionId ?? null,
       sessionState: parsed.data.sessionState ?? null,
-      capturedAt,
+      capturedAt: sampleAt,
       hostname: parsed.data.hostname,
       windowsUser: parsed.data.windowsUser ?? null,
       wbLogin: parsed.data.wbLogin ? normalizeLogin(parsed.data.wbLogin) : null,
@@ -1928,12 +1934,12 @@ function normalizeRecord(rawRecord: unknown, rowNumber: number, capturedAt: Date
       isInputActive: parsed.data.isInputActive ?? null,
       idleSeconds: parsed.data.idleSeconds ?? null,
       lastActivityAt,
-      activeProcessName: parsed.data.activeProcessName ?? null,
-      activeWindowTitle: parsed.data.activeWindowTitle ?? null,
+      activeProcessName: presenceSignal,
+      activeWindowTitle: null,
       identitySource: parsed.data.identitySource ?? null,
       identityConfidence: parsed.data.identityConfidence,
       agentVersion: parsed.data.agentVersion ?? null,
-      rawData: toJsonValue(rawRecord)
+      rawData: toJsonValue({ ...parsed.data, activeProcessName: presenceSignal })
     }
   };
 }

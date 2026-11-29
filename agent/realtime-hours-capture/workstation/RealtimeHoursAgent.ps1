@@ -1,5 +1,5 @@
 <#
-Central Operacional - Realtime Hours Workstation Agent 0.5.2
+Central Operacional - Realtime Hours Workstation Agent 0.5.3
 
 Runs silently in the interactive Windows session and sends:
 - workstation presence/idle heartbeat;
@@ -20,7 +20,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
-$AgentVersion = "0.5.2"
+$AgentVersion = "0.5.3"
 $DefaultRoot = Join-Path $env:ProgramData "CentralOperacional\RealtimeHoursAgent"
 if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = Join-Path $DefaultRoot "config.json" }
 $RootDir = Split-Path -Parent $ConfigPath
@@ -535,7 +535,7 @@ function New-PresencePayload {
       isInputActive = $active
       idleSeconds = $idleSeconds
       lastActivityAt = (Get-Date).AddSeconds(-1 * $idleSeconds).ToUniversalTime().ToString("o")
-      activeProcessName = [string]$Context.applicationName
+      activeProcessName = Get-PresenceProcessSignal $Context.applicationName
       activeWindowTitle = ""
       identitySource = Get-ConfigString -Config $Config -Key "identitySource" -DefaultValue "windows_user"
       identityConfidence = Get-ConfigString -Config $Config -Key "identityConfidence" -DefaultValue "MEDIUM"
@@ -570,42 +570,70 @@ function Get-HttpStatusCode {
   return $null
 }
 
-function Flush-QueueDirectory {
-  param([hashtable]$Config, [string]$SourceDirectory, [string]$FailedDirectory, [ValidateSet("presence", "activity")][string]$Kind)
-  $cloudUrl = Get-ConfigString -Config $Config -Key "cloudUrl"
-  $token = Get-CloudToken -Config $Config
-  if ([string]::IsNullOrWhiteSpace($cloudUrl) -or [string]::IsNullOrWhiteSpace($token)) { throw "Destino do Agent nao configurado." }
-  $uri = Resolve-Endpoint -CloudUrl $cloudUrl -Kind $Kind
-  foreach ($file in (Get-ChildItem -Path $SourceDirectory -Filter "*.json" -File | Sort-Object Name)) {
+function Get-PresenceProcessSignal {
+  param([string]$Name)
+  if ([string]::IsNullOrWhiteSpace($Name)) { return "" }
+  $baseName = ($Name.Trim() -split '[/\\]')[-1] -replace '\.exe$', ''
+  if ($baseName -in @("lockapp", "logonui")) { return "lockapp" }
+  return "foreground"
+}
+
+function Send-PresenceBatch {
+  param([object[]]$Files, [string]$Uri, [string]$Token)
+  $records = @()
+  $validFiles = @()
+  $latest = [DateTimeOffset]::MinValue
+  foreach ($file in $Files) {
     try {
-      $payload = Read-JsonObject -Path $file.FullName
-      if ($null -eq $payload) { throw "JSON vazio ou invalido." }
-    } catch {
-      Move-Item -Path $file.FullName -Destination (Join-Path $FailedDirectory $file.Name) -Force
-      Write-AgentLog -Level "ERROR" -Message ("Arquivo invalido movido para quarentena: {0}" -f $file.Name)
-      continue
-    }
-    try {
-      $response = Invoke-AgentPost -Uri $uri -Payload $payload -Token $token
-      if ($null -eq $response -or -not [bool]$response.success) { throw "A Central recusou o payload." }
-      Remove-Item -Path $file.FullName -Force
-    } catch {
-      $statusCode = Get-HttpStatusCode -ErrorRecord $_
-      $permanent = $null -ne $statusCode -and $statusCode -ge 400 -and $statusCode -lt 500 -and $statusCode -notin @(408, 429)
-      if ($permanent) {
-        Move-Item -Path $file.FullName -Destination (Join-Path $FailedDirectory $file.Name) -Force
-        Write-AgentLog -Level "ERROR" -Message ("Payload {0} recusado permanentemente (HTTP {1})." -f $Kind, $statusCode)
-        continue
+      $payload = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+      $at = [DateTimeOffset]$payload.capturedAt
+      $entries = if ($payload.PSObject.Properties['record']) { $payload.record } else { $payload.records }
+      if (-not $entries) { throw "Sem registros de presenca." }
+      $fileRecords = foreach ($entry in $entries) {
+        $record = @{}
+        foreach ($field in @("eventId","eventType","sessionId","sessionState","hostname","windowsUser","wbLogin","employeeId","ipAddress","isSessionActive","isInputActive","idleSeconds","lastActivityAt","identitySource","identityConfidence","agentVersion")) {
+          if ($entry.PSObject.Properties[$field]) { $record[$field] = $entry.$field }
+        }
+        if ($entry.PSObject.Properties['activeProcessName']) {
+          $record.activeProcessName = Get-PresenceProcessSignal $entry.activeProcessName
+        }
+        $record.sampleCapturedAt = $at.UtcDateTime.ToString("o")
+        $record
       }
-      Write-AgentLog -Level "WARN" -Message ("Falha temporaria no envio {0}; arquivo mantido em fila. {1}" -f $Kind, $_.Exception.Message)
-      break
+      $records += @($fileRecords)
+      $validFiles += $file
+      if ($at -gt $latest) { $latest = $at }
+    } catch {
+      Move-Item -LiteralPath $file.FullName -Destination (Join-Path $FailedDir $file.Name) -Force
+      Write-AgentLog -Level "WARN" -Message "Arquivo de presenca invalido separado da fila."
     }
+  }
+  if (-not $validFiles.Count) { return }
+  $payload = @{source="direct-windows-agent"; capturedAt=$latest.UtcDateTime.ToString("o"); records=$records}
+  $response = Invoke-AgentPost -Uri $Uri -Token $Token -Payload $payload
+  $acked = $null -ne $response -and $response.success -and $response.PSObject.Properties['rowsProcessed'] -and
+    $response.rowsProcessed -eq $records.Count -and ([int]$response.rowsValid + [int]$response.rowsDuplicate) -eq $records.Count
+  if ($acked) {
+    foreach ($file in $validFiles) { Remove-Item -LiteralPath $file.FullName -Force }
+  } elseif ($validFiles.Count -gt 1) {
+    # Isolate legacy malformed records; accepted event IDs are idempotent on retry.
+    $middle = [int][Math]::Floor($validFiles.Count / 2)
+    Send-PresenceBatch -Files $validFiles[0..($middle - 1)] -Uri $Uri -Token $Token
+    Send-PresenceBatch -Files $validFiles[$middle..($validFiles.Count - 1)] -Uri $Uri -Token $Token
+  } elseif ($response -and $response.PSObject.Properties['discarded'] -and $response.discarded) {
+    Move-Item -LiteralPath $validFiles[0].FullName -Destination (Join-Path $FailedDir $validFiles[0].Name) -Force
+  } else {
+    throw "A Central nao confirmou todos os registros de presenca."
   }
 }
 
 function Flush-AllQueues {
   param([hashtable]$Config)
-  Flush-QueueDirectory -Config $Config -SourceDirectory $QueueDir -FailedDirectory $FailedDir -Kind "presence"
+  $uri = Resolve-Endpoint -CloudUrl (Get-ConfigString -Config $Config -Key "cloudUrl") -Kind "presence"
+  $token = Get-CloudToken -Config $Config
+  if ([string]::IsNullOrWhiteSpace($token)) { throw "Token de presenca ausente." }
+  $files = @(Get-ChildItem -LiteralPath $QueueDir -Filter "*.json" -File | Sort-Object Name | Select-Object -First 30)
+  Send-PresenceBatch -Files $files -Uri $uri -Token $token
 }
 
 function Send-Once {
@@ -622,6 +650,7 @@ function Start-Daemon {
   if (-not $script:AgentMutex.WaitOne(0, $false)) { Write-AgentLog -Level "WARN" -Message "Outra instancia do Agent ja esta em execucao."; return }
   Write-AgentLog -Message ("Agent {0} iniciado em modo silencioso." -f $AgentVersion)
   $lastHeartbeatAt = [datetime]::MinValue
+  $lastUploadAt = [datetime]::MinValue
 
   try {
     while ($true) {
@@ -634,11 +663,14 @@ function Start-Daemon {
         try {
           $context = Get-ActivityContext -Config $config -PresenceOnly
           Save-PresenceSnapshot -Config $config -Context $context
-          Flush-QueueDirectory -Config $config -SourceDirectory $QueueDir -FailedDirectory $FailedDir -Kind "presence"
           $lastHeartbeatAt = $now
         } catch { Write-AgentLog -Level "WARN" -Message ("Ciclo de presenca com falha. {0}" -f $_.Exception.Message) }
       }
 
+      if (($now - $lastUploadAt).TotalSeconds -ge 600) {
+        $lastUploadAt = $now
+        try { Flush-AllQueues -Config $config } catch { Write-AgentLog -Level "WARN" -Message "Lote de presenca mantido em fila." }
+      }
       Start-Sleep -Seconds $sampleSeconds
     }
   } finally {

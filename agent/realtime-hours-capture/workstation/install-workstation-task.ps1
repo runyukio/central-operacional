@@ -22,7 +22,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
-$AgentVersion = "0.5.2"
+$AgentVersion = "0.5.3"
 $TaskName = "Central Operacional - Realtime Hours Agent"
 
 function Write-InstallMessage { param([string]$Message); if (-not $Silent) { Write-Host $Message } }

@@ -1,5 +1,5 @@
 <#
-Central Operacional - Atualizacao da captura de dominios 0.5.2
+Central Operacional - Atualizacao da captura de dominios 0.5.3
 Preserva a configuracao e o token protegido da instalacao atual.
 #>
 
@@ -12,7 +12,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$AgentVersion = "0.5.2"
+$AgentVersion = "0.5.3"
 $TaskName = "Central Operacional - Realtime Hours Agent"
 $SourceAgent = Join-Path $PSScriptRoot "RealtimeHoursAgent.ps1"
 $TargetAgent = Join-Path $InstallDir "RealtimeHoursAgent.ps1"
@@ -173,7 +173,7 @@ if (-not (Test-Path $ConfigPath)) {
   throw "config.json nao encontrado. Esta atualizacao precisa de uma instalacao 0.4.0 ou 0.5.0 funcional."
 }
 if (-not (Test-Path $SourceAgent)) {
-  throw "RealtimeHoursAgent.ps1 0.5.2 nao encontrado no pacote."
+  throw "RealtimeHoursAgent.ps1 0.5.3 nao encontrado no pacote."
 }
 
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null

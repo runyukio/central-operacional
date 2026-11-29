@@ -303,25 +303,11 @@ export function RealtimeHoursPage({ canManageMappings = false }: RealtimeHoursPa
   }, [loadData]);
 
   useEffect(() => {
-    async function refreshStatusWhenVisible() {
-      if (document.hidden) return;
-      setRefreshing(true);
-      try {
-        await loadStatus();
-      } catch (loadError) {
-        setError(loadError instanceof Error ? loadError.message : "Não foi possível atualizar a captura de horas.");
-      } finally {
-        setRefreshing(false);
-      }
-    }
-
-    const interval = window.setInterval(() => void refreshStatusWhenVisible(), 120_000);
-    document.addEventListener("visibilitychange", refreshStatusWhenVisible);
-    return () => {
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", refreshStatusWhenVisible);
-    };
-  }, [loadStatus]);
+    const interval = window.setInterval(() => {
+      if (!document.hidden) void loadData(true);
+    }, 600_000);
+    return () => window.clearInterval(interval);
+  }, [loadData]);
 
   useEffect(() => {
     if (!canManageMappings || activeTab !== "MAPPINGS" || mappingsPayload) return;
