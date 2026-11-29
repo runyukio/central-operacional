@@ -15,6 +15,12 @@ export const enrollmentRequestSchema = z.object({
   agentVersion: boundedString(40)
 }).strict();
 
+export const deploymentTicketRequestSchema = z.object({
+  deploymentCode: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
+  hostname: boundedString(120),
+  windowsUser: boundedString(120)
+}).strict();
+
 export const heartbeatPayloadSchema = z.object({
   schemaVersion: z.literal(2),
   agentVersion: boundedString(40),
@@ -36,6 +42,18 @@ export const heartbeatPayloadSchema = z.object({
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["currentDomain"], message: "Only WEB heartbeat may contain a domain." });
   }
 });
+
+// Normalize before forwarding an older client's heartbeat or saving its current state.
+export function presenceProcessSignal(name: string) {
+  if (!name.trim()) return "";
+  const executable = name.trim().toLowerCase().split(/[\\/]/).pop()?.replace(/\.exe$/, "");
+  return executable === "lockapp" || executable === "logonui" ? "lockapp" : "foreground";
+}
+
+export const heartbeatRequestSchema = z.union([
+  z.object({ samples: z.array(heartbeatPayloadSchema).min(1).max(30) }).strict(),
+  heartbeatPayloadSchema.transform(sample => ({ samples: [sample] }))
+]);
 
 export const activityRecordSchema = z.object({
   eventId: z.string().trim().min(16).max(80).regex(/^[a-zA-Z0-9._:-]+$/),

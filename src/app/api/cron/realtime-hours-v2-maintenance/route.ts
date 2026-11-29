@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 
 import { safeEqual } from "@/lib/realtime-hours-v2/auth";
-import { maintainRealtimeHoursV2 } from "@/lib/realtime-hours-v2/maintenance";
+import { cleanupRealtimeHoursV2Nonces } from "@/lib/realtime-hours-v2/maintenance";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Combined daily runs have separate bounded nonce/history transactions.
+export const maxDuration = 120;
 
 export async function GET(request: Request) {
   const configured = process.env.CRON_SECRET?.trim() ?? "";
@@ -12,8 +13,13 @@ export async function GET(request: Request) {
   if (!configured || !provided || !safeEqual(provided, configured)) {
     return NextResponse.json({ success: false, error: "Rotina não autorizada." }, { status: 401 });
   }
+  const task = new URL(request.url).searchParams.get("task") ?? "all";
+  if (!["all", "nonces", "history"].includes(task)) {
+    return NextResponse.json({ success: false, error: "Rotina inválida." }, { status: 400 });
+  }
   try {
-    return NextResponse.json(await maintainRealtimeHoursV2());
+    if (task === "history") return NextResponse.json({ success: true, enabled: false });
+    return NextResponse.json(await cleanupRealtimeHoursV2Nonces());
   } catch (error) {
     console.error("[realtime-hours-v2-maintenance] failure", error);
     return NextResponse.json({ success: false, error: "Falha na manutenção do Realtime Hours V2." }, { status: 500 });
