@@ -22,7 +22,7 @@ import (
 	"github.com/runyukio/central-operacional/agent/realtime-hours-v2/internal/transport"
 )
 
-const Version = "1.0.0-alpha.4"
+const Version = "1.0.0-alpha.5"
 
 type Runtime struct {
 	Config                       config.Config
@@ -207,7 +207,6 @@ func (r *Runtime) RunDaemon(ctx context.Context) error {
 			}
 			observe()
 			_ = r.enqueueHeartbeat(lastContext, time.Now().UTC())
-			requestUpload()
 		case <-uploadTicker.C:
 			requestUpload()
 
@@ -278,10 +277,10 @@ func (r *Runtime) writeStatus(observed time.Time) {
 }
 
 func (r *Runtime) enqueueOfflineHeartbeat(now time.Time) error {
-	payload := HeartbeatPayload{SchemaVersion: 2, AgentVersion: Version, CapturedAt: now, Hostname: r.Hostname, WindowsUser: r.User, WBLogin: r.User, SessionState: "OFFLINE", CurrentType: "UNKNOWN", DetectionMethod: "windows-session"}
+	payload := HeartbeatPayload{SchemaVersion: 2, AgentVersion: Version, CapturedAt: now, Hostname: r.Hostname, WindowsUser: r.User, WBLogin: r.User, SessionState: "OFFLINE"}
 	r.queueMu.Lock()
 	defer r.queueMu.Unlock()
-	_, err := r.Queue.Upsert("heartbeat", "current", payload)
+	_, err := r.Queue.Enqueue("heartbeat", payload)
 	return err
 }
 
@@ -354,6 +353,18 @@ func (r *Runtime) Diagnose() DiagnoseResult {
 	return result
 }
 
+func presenceProcessSignal(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return ""
+	}
+	name = strings.TrimSuffix(filepath.Base(strings.ReplaceAll(name, "\\", "/")), ".exe")
+	if name == "lockapp" || name == "logonui" {
+		return "lockapp"
+	}
+	return "foreground"
+}
+
 func (r *Runtime) enqueueHeartbeat(current segment.Context, now time.Time) error {
 	r.queueMu.Lock()
 	defer r.queueMu.Unlock()
@@ -373,12 +384,9 @@ func (r *Runtime) enqueueHeartbeat(current segment.Context, now time.Time) error
 		WBLogin:       r.User,
 		SessionState:  stateValue,
 		IdleSeconds:   int(foreground.IdleFor.Round(time.Second).Seconds()),
-		ActiveProcess: foreground.ProcessName,
-		CurrentType:   string(current.Type),
-
-		DetectionMethod: current.Method,
+		ActiveProcess: presenceProcessSignal(foreground.ProcessName),
 	}
-	_, err := r.Queue.Upsert("heartbeat", "current", payload)
+	_, err := r.Queue.Enqueue("heartbeat", payload)
 	return err
 }
 

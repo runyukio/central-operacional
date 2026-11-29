@@ -12,12 +12,12 @@ import zipfile
 POLICY = {
     "sampleIntervalSeconds": 2,
     "heartbeatIntervalSeconds": 60,
-    "uploadIntervalSeconds": 30,
+    "uploadIntervalSeconds": 600,
     "openCheckpointUploadIntervalSeconds": 0,
     "batchMaxRecords": 500,
     "batchMaxBytes": 512 * 1024,
 }
-VERSION = "1.0.0-alpha.4"
+VERSION = "1.0.0-alpha.5"
 
 
 def verify_windows_binary(data):
@@ -45,7 +45,7 @@ def make_update_package(root, binary, output, commit):
     files["RealtimeHoursAgentV2.exe"] = data
     files["ATUALIZAR-REALTIME-HOURS-V2.bat"] = (
         installer / "ATUALIZAR-REALTIME-HOURS-V2.bat.in").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-    files["LEIA-ME.txt"] = """ATUALIZACAO DO COLETOR V2 - 1.0.0-alpha.4
+    files["LEIA-ME.txt"] = """ATUALIZACAO DO COLETOR V2 - 1.0.0-alpha.5
 
 Este kit atualiza somente a instalacao V2 existente por perfil Windows.
 Nao inclui autorizacao de cadastro, token ou credencial nova.
@@ -59,7 +59,7 @@ Nao atualiza computadores automaticamente e nao baixa/executa programas remotos.
 5. Aceite a elevacao de administrador. A instalacao existente deve estar ativa.
 6. Aguarde a confirmacao de versao, politica e presenca na sessao atual.
 
-A presenca continua a cada 60 segundos. O coletor nao envia intervalos de atividade nem dominios.
+A presenca e registrada localmente a cada minuto e enviada em lotes a cada 10 minutos. O coletor nao envia intervalos de atividade nem dominios.
 
 A troca usa backup local e substituicao atomica dos arquivos. Em falha de confirmacao,
 o script tenta restaurar arquivos/configuracao anteriores e reiniciar a tarefa.

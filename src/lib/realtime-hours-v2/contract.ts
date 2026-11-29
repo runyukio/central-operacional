@@ -43,6 +43,18 @@ export const heartbeatPayloadSchema = z.object({
   }
 });
 
+// Normalize before forwarding an older client's heartbeat or saving its current state.
+export function presenceProcessSignal(name: string) {
+  if (!name.trim()) return "";
+  const executable = name.trim().toLowerCase().split(/[\\/]/).pop()?.replace(/\.exe$/, "");
+  return executable === "lockapp" || executable === "logonui" ? "lockapp" : "foreground";
+}
+
+export const heartbeatRequestSchema = z.union([
+  z.object({ samples: z.array(heartbeatPayloadSchema).min(1).max(30) }).strict(),
+  heartbeatPayloadSchema.transform(sample => ({ samples: [sample] }))
+]);
+
 export const activityRecordSchema = z.object({
   eventId: z.string().trim().min(16).max(80).regex(/^[a-zA-Z0-9._:-]+$/),
   sourceType: z.enum(activitySourceTypes),

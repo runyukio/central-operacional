@@ -7,7 +7,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$ExpectedVersion = '1.0.0-alpha.4'
+$ExpectedVersion = '1.0.0-alpha.5'
 $TaskName = 'Central Operacional - Realtime Hours V2'
 
 function Read-UpdateManifest {
@@ -28,7 +28,7 @@ function Read-UpdateManifest {
   }
   $policy = $release.activityUploadPolicy
   if ($policy.sampleIntervalSeconds -ne 2 -or $policy.heartbeatIntervalSeconds -ne 60 -or
-      $policy.uploadIntervalSeconds -ne 30 -or $policy.openCheckpointUploadIntervalSeconds -ne 0) {
+      $policy.uploadIntervalSeconds -ne 600 -or $policy.openCheckpointUploadIntervalSeconds -ne 0) {
     throw 'A politica do pacote difere da configuracao aprovada.'
   }
   return $release
@@ -125,7 +125,7 @@ try {
     throw 'Este kit atualiza apenas a instalacao V2 por perfil Windows; a instalacao legada requer revisao de TI.'
   }
   if ($configuration.sampleIntervalSeconds -ne 2 -or $configuration.heartbeatIntervalSeconds -ne 60 -or
-      $configuration.uploadIntervalSeconds -ne 30) {
+      $configuration.uploadIntervalSeconds -notin @(30,600)) {
     throw 'As cadencias existentes diferem de 2/60/30 segundos. Nenhuma mudanca foi aplicada; revise a configuracao com TI.'
   }
   $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
@@ -175,6 +175,7 @@ try {
     }
   }
 
+  $configuration.uploadIntervalSeconds = 600
   $configuration | Add-Member -NotePropertyName openCheckpointUploadIntervalSeconds -NotePropertyValue 0 -Force
   $metadata = Get-Content -LiteralPath $MetadataPath -Raw | ConvertFrom-Json
   $metadata | Add-Member -NotePropertyName installedVersion -NotePropertyValue $ExpectedVersion -Force
@@ -201,7 +202,7 @@ try {
         $confirmed = $status.agentVersion -eq $ExpectedVersion -and $status.windowsUser -eq $session.WindowsUser -and
           $status.sessionId -eq $session.SessionId -and $status.credentialOk -and
           $status.sampleIntervalSeconds -eq 2 -and $status.heartbeatIntervalSeconds -eq 60 -and
-          $status.uploadIntervalSeconds -eq 30 -and $status.openCheckpointUploadIntervalSeconds -eq 0 -and
+          $status.uploadIntervalSeconds -eq 600 -and $status.openCheckpointUploadIntervalSeconds -eq 0 -and
           ([DateTimeOffset]::Parse([string]$status.lastSampleAt) -ge $updateStarted) -and
           ([DateTimeOffset]::Parse([string]$status.lastHeartbeatAckAt) -ge $updateStarted)
       } catch { $confirmed = $false }

@@ -90,48 +90,70 @@ func (r *Runtime) flushHeartbeatLocked(ctx context.Context) error {
 	if r.retryPending("heartbeat") {
 		return nil
 	}
-	items, err := r.queuedItems("heartbeat", 100)
-	if err != nil {
+	items, err := r.queuedItems("heartbeat", 30)
+	if err != nil || len(items) == 0 {
 		return err
 	}
+	return r.sendHeartbeatItems(ctx, items)
+}
+
+func (r *Runtime) sendHeartbeatItems(ctx context.Context, items []queue.Item) error {
+	samples := make([]HeartbeatPayload, 0, len(items))
+	valid := make([]queue.Item, 0, len(items))
 	for _, item := range items {
-		var payload any
-		if err := json.Unmarshal(item.Data, &payload); err != nil {
+		var sample HeartbeatPayload
+		if err := json.Unmarshal(item.Data, &sample); err != nil {
 			if err := r.finishItem("heartbeat", item, true); err != nil {
 				return err
 			}
 			continue
 		}
-		response, err := r.Client.PostJSONResponse(ctx, "/api/realtime-hours/v2/heartbeat", payload)
-		if err != nil {
-			r.retryUpload("heartbeat", time.Time{})
+		sample.ActiveProcess = presenceProcessSignal(sample.ActiveProcess)
+		sample.CurrentDomain, sample.CurrentType, sample.DetectionMethod = "", "", ""
+		samples = append(samples, sample)
+		valid = append(valid, item)
+	}
+	if len(samples) == 0 {
+		return nil
+	}
+	var payload any = samples[0]
+	if len(samples) > 1 {
+		payload = map[string]any{"samples": samples}
+	}
+	response, err := r.Client.PostJSONResponse(ctx, "/api/realtime-hours/v2/heartbeat", payload)
+	if err != nil {
+		r.retryUpload("heartbeat", time.Time{})
+		return err
+	}
+	if permanentPayloadRejection(response.StatusCode) {
+		if len(valid) == 1 {
+			return r.finishItem("heartbeat", valid[0], true)
+		}
+		// Isolate expired/corrupt records without dropping healthy siblings.
+		middle := len(valid) / 2
+		if err := r.sendHeartbeatItems(ctx, valid[:middle]); err != nil {
 			return err
 		}
-		if response.StatusCode >= 200 && response.StatusCode < 300 {
-			var acknowledgement struct {
-				Success bool `json:"success"`
-			}
-			if err := json.Unmarshal(response.Body, &acknowledgement); err != nil || !acknowledgement.Success {
-				r.retryUpload("heartbeat", response.RetryAfter)
-				return fmt.Errorf("heartbeat upload did not receive a success acknowledgement")
-			}
-			r.uploadSucceeded("heartbeat")
-			r.statusMu.Lock()
-			r.heartbeatAcknowledgedAt = r.uploadTime()
-			r.statusMu.Unlock()
-			if err := r.finishItem("heartbeat", item, false); err != nil {
-				return err
-			}
-			continue
-		}
-		if permanentPayloadRejection(response.StatusCode) {
-			if err := r.finishItem("heartbeat", item, true); err != nil {
-				return err
-			}
-			return fmt.Errorf("heartbeat payload quarantined: status=%d", response.StatusCode)
-		}
+		return r.sendHeartbeatItems(ctx, valid[middle:])
+	}
+	var ack struct {
+		Success         bool `json:"success"`
+		SamplesAccepted int  `json:"samplesAccepted"`
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 ||
+		json.Unmarshal(response.Body, &ack) != nil || !ack.Success ||
+		(len(valid) > 1 && ack.SamplesAccepted != len(valid)) {
 		r.retryUpload("heartbeat", response.RetryAfter)
-		return fmt.Errorf("heartbeat upload retained for retry: status=%d", response.StatusCode)
+		return fmt.Errorf("heartbeat batch not acknowledged: status=%d", response.StatusCode)
+	}
+	r.uploadSucceeded("heartbeat")
+	r.statusMu.Lock()
+	r.heartbeatAcknowledgedAt = r.uploadTime()
+	r.statusMu.Unlock()
+	for _, item := range valid {
+		if err := r.finishItem("heartbeat", item, false); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -68,5 +69,48 @@ func TestUploadAcknowledgementAndOfflineRecovery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTenPresenceSamplesUseOneUploadAndKeepTimesOnRetry(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+	calls := 0
+	r, _ := uploadRuntime(t, func(w http.ResponseWriter, request *http.Request) {
+		calls++
+		var batch struct {
+			Samples []HeartbeatPayload `json:"samples"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&batch); err != nil || len(batch.Samples) != 10 {
+			t.Fatalf("unexpected batch: %v, %d", err, len(batch.Samples))
+		}
+		for i, sample := range batch.Samples {
+			if !sample.CapturedAt.Equal(now.Add(time.Duration(i)*time.Minute)) || sample.ActiveProcess != "foreground" || sample.CurrentDomain != "" || sample.CurrentType != "" {
+				t.Fatalf("bad sample %d", i)
+			}
+		}
+		if calls == 1 {
+			_, _ = io.WriteString(w, `{"success":true,"samplesAccepted":9}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"success":true,"samplesAccepted":10}`)
+	})
+	clock := now
+	r.uploadNow = func() time.Time { return clock }
+	for i := 0; i < 10; i++ {
+		sample := HeartbeatPayload{CapturedAt: now.Add(time.Duration(i) * time.Minute), ActiveProcess: "chrome.exe", CurrentType: "WEB", CurrentDomain: "private.test"}
+		if _, err := r.Queue.Enqueue("heartbeat", sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.flush(context.Background(), "heartbeat"); err == nil {
+		t.Fatal("accepted partial acknowledgement")
+	}
+	clock = clock.Add(10 * time.Minute)
+	if err := r.flush(context.Background(), "heartbeat"); err != nil {
+		t.Fatal(err)
+	}
+	left, err := r.Queue.List("heartbeat", 30)
+	if calls != 2 || err != nil || len(left) != 0 {
+		t.Fatal("queue not acknowledged")
 	}
 }

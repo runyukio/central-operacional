@@ -103,7 +103,7 @@ function Migrate-RealtimeLegacyProfile {
   $old.secretFile = Join-Path $root 'device-secret.dpapi'
   $old.stateDir = Join-Path $root 'browser-state\0'
   $old.queueDir = Join-Path $root 'queue'; $old.failedDir = Join-Path $root 'failed'; $old.logDir = Join-Path $root 'logs'
-  $old.heartbeatIntervalSeconds = 60; $old.uploadIntervalSeconds = 30
+  $old.heartbeatIntervalSeconds = 60; $old.uploadIntervalSeconds = 600
   $old | Add-Member -NotePropertyName statusFile -NotePropertyValue (Join-Path $root 'agent-status.json') -Force
   $old | ConvertTo-Json -Depth 5 | ForEach-Object { [IO.File]::WriteAllText($target, $_, [Text.UTF8Encoding]::new($false)) }
 }

@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   const snapshot = heartbeatPayloadSchema.safeParse({ schemaVersion: 2, hostname: auth.device.hostname, windowsUser: auth.device.windowsUser, agentVersion: state.agentVersion, capturedAt: state.capturedAt.toISOString(), sessionState: state.sessionState, idleSeconds: state.idleSeconds, activeProcessName: state.activeProcessName || "" });
   if (!snapshot.success) return NextResponse.json({ success: false }, { status: 409 });
   try {
-    const result = await publishPresenceToCentral({ device: auth.device, snapshot: snapshot.data });
+    const result = await publishPresenceToCentral({ device: auth.device, snapshots: [snapshot.data] });
     return NextResponse.json({ success: true, records: result.records, capturedAt: snapshot.data.capturedAt });
   } catch {
     return NextResponse.json({ success: false, error: "Central presence delivery is temporarily unavailable." }, { status: 503 });

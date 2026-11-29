@@ -63,7 +63,7 @@ def make_package(root, enrollment_file, output, commit):
                'extensionId': extension['extensionId'], 'extensionUpdateUrl': update_url,
                'commit': commit, 'pilot': True, 'installationMode': 'per-user', 'installerExpiresAt': enrollment['expiresAt'], 'enrollmentMode': 'fleet' if fleet else 'single-use',
                'activityUploadPolicy': {'sampleIntervalSeconds': 2, 'heartbeatIntervalSeconds': 60,
-                                        'uploadIntervalSeconds': 30, 'openCheckpointUploadIntervalSeconds': 0,
+                                        'uploadIntervalSeconds': 600, 'openCheckpointUploadIntervalSeconds': 0,
                                         'batchMaxRecords': 500, 'batchMaxBytes': 512 * 1024},
                'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
     files['release.json'] = (json.dumps(release, indent=2) + '\n').encode()
