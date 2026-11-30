@@ -4,7 +4,7 @@ import { DEFAULT_BILLING_REFERENCE_MONTH } from "@/lib/billing-reference-month";
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, CircleDollarSign, Clock, Download, FileText, RefreshCw, Send, WalletCards } from "lucide-react";
+import { CheckCircle2, CircleDollarSign, Clock, Download, FileText, RefreshCw, WalletCards } from "lucide-react";
 
 import {
   BillingFiscalInvoiceUpload,
@@ -108,8 +108,6 @@ export function MyInvoicePage({ defaultReferenceMonth = DEFAULT_BILLING_REFERENC
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [adjustmentOpen, setAdjustmentOpen] = useState(false);
-  const [adjustment, setAdjustment] = useState({ type: "Horas não consideradas", questionedItem: "Horas aprovadas", description: "" });
   const [fiscalUpload, setFiscalUpload] = useState<BillingFiscalInvoiceUploadValue>(EMPTY_BILLING_FISCAL_UPLOAD);
   const data = payload?.data;
   const allowFiscalAmountMismatch = isBillingFiscalAmountMismatchExempt(data?.invoice.wbLogin, data?.referenceMonth);
@@ -144,28 +142,6 @@ export function MyInvoicePage({ defaultReferenceMonth = DEFAULT_BILLING_REFERENC
   useEffect(() => {
     void load();
   }, [load]);
-
-  async function post(action: string, body: Record<string, unknown>, success: string) {
-    setSaving(true);
-    setMessage("");
-    setError("");
-    try {
-      const response = await fetch("/api/billing/my-invoice", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, referenceMonth, ...body })
-      });
-      const next = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(next.error ?? "Não foi possível salvar.");
-      setMessage(success);
-      setAdjustmentOpen(false);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível salvar.");
-    } finally {
-      setSaving(false);
-    }
-  }
 
   async function approveInvoice() {
     if (!data || !billingFiscalUploadIsReady(
@@ -250,7 +226,7 @@ export function MyInvoicePage({ defaultReferenceMonth = DEFAULT_BILLING_REFERENC
     <div className="space-y-4">
       <PageHeader
         title="Invoice do mês"
-        description="Confira sua previsão PJ e, quando liberado, aprove ou solicite ajuste."
+        description="Confira sua previsão PJ e, quando a aprovação estiver liberada, envie sua nota fiscal."
         icon={FileText}
         actions={<Link href="/meu-perfil" className="premium-control inline-flex h-9 items-center px-3 text-sm font-extrabold text-blue-700">Voltar ao perfil</Link>}
       />
@@ -335,41 +311,6 @@ export function MyInvoicePage({ defaultReferenceMonth = DEFAULT_BILLING_REFERENC
               <p className="text-sm font-semibold text-muted">Sem campanhas, bônus, correções ou descontos lançados neste ciclo.</p>
             )}
           </Panel>
-
-          {adjustmentOpen ? (
-            <Panel title="Solicitar ajuste de invoice">
-              <div className="grid gap-3 md:grid-cols-2">
-                <label>
-                  <span className="mb-1.5 block text-[11px] font-extrabold uppercase tracking-wide text-muted">Tipo do ajuste</span>
-                  <select value={adjustment.type} onChange={(event) => setAdjustment({ ...adjustment, type: event.target.value })} className="premium-control h-10 w-full px-3 text-sm font-bold">
-                    <option>Horas não consideradas</option>
-                    <option>Valor incorreto</option>
-                    <option>Adiantamento incorreto</option>
-                    <option>Campanha/Bônus</option>
-                    <option>Outro</option>
-                  </select>
-                </label>
-                <label>
-                  <span className="mb-1.5 block text-[11px] font-extrabold uppercase tracking-wide text-muted">Item questionado</span>
-                  <select value={adjustment.questionedItem} onChange={(event) => setAdjustment({ ...adjustment, questionedItem: event.target.value })} className="premium-control h-10 w-full px-3 text-sm font-bold">
-                    <option>Horas aprovadas</option>
-                    <option>Valor/hora</option>
-                    <option>Adiantamento</option>
-                    <option>Campanha</option>
-                    <option>Valor final</option>
-                    <option>Outro</option>
-                  </select>
-                </label>
-              </div>
-              <textarea value={adjustment.description} onChange={(event) => setAdjustment({ ...adjustment, description: event.target.value })} placeholder="Descreva claramente o que está sendo questionado." className="premium-control mt-3 min-h-[120px] w-full px-3 py-2 text-sm font-semibold" />
-              <div className="mt-3 flex flex-wrap justify-end gap-2">
-                <button onClick={() => setAdjustmentOpen(false)} className="premium-control h-10 px-4 text-sm font-extrabold text-navy-950">Cancelar</button>
-                <button disabled={saving} onClick={() => post("request-adjustment", adjustment, "Solicitação de ajuste enviada para o supervisor.")} className="premium-button inline-flex h-10 items-center justify-center gap-2 px-4 text-sm font-extrabold leading-none">
-                  <Send className="h-4 w-4" /> Enviar solicitação
-                </button>
-              </div>
-            </Panel>
-          ) : null}
         </div>
 
         <div className="space-y-4">
@@ -436,9 +377,6 @@ export function MyInvoicePage({ defaultReferenceMonth = DEFAULT_BILLING_REFERENC
               >
                 <CheckCircle2 className="h-4 w-4" /> {saving ? "Enviando..." : "Aprovar invoice e enviar nota"}
               </button>
-              <button disabled={!data.invoice.canRequestAdjustment || saving} onClick={() => setAdjustmentOpen(true)} className="premium-control inline-flex h-10 w-full items-center justify-center px-3 text-sm font-extrabold leading-none text-orange-700 disabled:cursor-not-allowed disabled:opacity-50">
-                Solicitar ajuste
-              </button>
             </div>
             <p className="mt-3 text-xs font-semibold text-muted">Você só precisa anexar a nota. A chave, o número e o valor são lidos automaticamente; a aprovação é bloqueada se o valor não conferir com o valor esperado do Billing, reincorporando o adiantamento.</p>
           </Panel>
@@ -464,7 +402,6 @@ export function MyInvoicePage({ defaultReferenceMonth = DEFAULT_BILLING_REFERENC
               <p className="text-sm font-semibold text-muted">Nenhum ajuste solicitado neste ciclo.</p>
             )}
           </Panel>
-
         </div>
       </section>
     </div>

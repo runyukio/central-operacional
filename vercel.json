@@ -33,14 +33,6 @@
       "schedule": "0 * * * *"
     },
     {
-      "path": "/api/cron/ads-executive-report",
-      "schedule": "55 * * * *"
-    },
-    {
-      "path": "/api/cron/ads-online-productivity-report",
-      "schedule": "3 * * * *"
-    },
-    {
       "path": "/api/cron/ads-backlog-hourly-report",
       "schedule": "59 * * * *"
     }

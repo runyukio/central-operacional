@@ -1,8 +1,8 @@
 # Report Executivo ADS por webhook
 
-O report Executivo de ADS e gerado no servidor como PNG e enviado automaticamente pelo cron da Vercel no minuto 55 de cada hora.
+O ADS Executive Report e o ADS Online Productivity têm envio manual pelo mesmo webhook. Os agendamentos de envio ao KIM estão desativados.
 
-O report adicional `ADS Online Productivity` usa o mesmo webhook e e enviado no minuto 58 de cada hora. Todo o conteudo visivel da imagem e do payload e gerado em ingles.
+O servidor gera as imagens em PNG. O conteúdo do ADS Online Productivity é gerado em inglês.
 
 ## Configuracao
 
@@ -90,7 +90,7 @@ A imagem inclui:
 - comparacao percentual com o intervalo anterior;
 - submit acumulado no shift date e AHT medio de cada agente.
 
-O endpoint do cron e `/api/cron/ads-online-productivity-report` e o agendamento em `vercel.json` e `3 * * * *`, assim como o alerta. Se a hora nao estiver completa, a imagem nao e enviada.
+O envio manual usa `/api/cron/ads-online-productivity-report` e exige que a hora esteja completa.
 
 ## TNS Online Productivity
 
