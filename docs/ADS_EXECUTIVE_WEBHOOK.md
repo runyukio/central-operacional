@@ -94,7 +94,7 @@ O endpoint do cron e `/api/cron/ads-online-productivity-report` e o agendamento 
 
 ## TNS Online Productivity
 
-O report TNS segue o mesmo layout e a mesma cadencia do ADS, usando o webhook ja configurado para VIDEO:
+O report TNS segue o layout do ADS e usa o webhook configurado para VIDEO quando acionado manualmente:
 
 ```env
 VIDEO_EXECUTIVE_WEBHOOK_ENABLED=true
@@ -111,4 +111,4 @@ O conteudo e gerado integralmente em ingles e inclui:
 - moderacao do intervalo atual, total do turno e comparacao com o intervalo anterior;
 - badges distintas para VIDEO e COMMENTS.
 
-O endpoint do cron e `/api/cron/tns-online-productivity-report` e o agendamento em `vercel.json` e `58 * * * *`.
+Os envios automáticos de TNS Online Productivity e VIDEO Executive Report estão desativados.
