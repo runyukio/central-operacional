@@ -110,3 +110,13 @@ test("new VIDEO queues preserve existing ADS and fifteen-minute TNS rules", () =
   assert.equal(getQueueReportMetadataById("5860").department, "Brazil Safety");
   assert.deepEqual(getPerformanceQueueMetadataById("missing"), { lob: "N/A", slaTargetMinutes: null });
 });
+
+test("excluded queues stay identifiable in imports and are absent from ADS report mappings", () => {
+  for (const id of ["10215", "9704"]) {
+    assert.equal(resolveQueueReference(null, getQueueNameById(id)).queueId, id);
+    assert.equal(isPerformanceAdsQueueId(id), false);
+    assert.equal(allPerformanceQueueIds().includes(id), false);
+    assert.equal(getQueueReportMetadataById(id).lob, "N/A");
+    assert.equal(getPerformanceQueueMetadataById(id).lob, "N/A");
+  }
+});

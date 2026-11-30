@@ -1,3 +1,5 @@
+import { isExcludedReportQueue } from "./report-queue-exclusions";
+import { resolveQueueReference } from "./queue-dictionary";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -44,7 +46,9 @@ export function prepareAlertReadings(rows: SourceRow[], rawRows: RawSource[]): A
       const execution = String(rawField(raw, ["data_execucao"]) ?? "").replace(" ", "T");
       const executedAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(execution) ? Date.parse(`${execution}-03:00`) : NaN;
       const expectedAt = Date.parse(`${row.cycle.replace(" ", "T")}:00-03:00`);
-      return { submit: sourceNumber(raw, ["审核量", "Revisados", "submit", "Submit"]),
+      const queue = resolveQueueReference(String(rawField(raw, ["队列id", "Fila ID", "queue_id", "queue id"]) ?? ""),
+        String(rawField(raw, ["当前队列", "队列名称", "Nome da fila", "queue_name", "queue name", "Fila atual"]) ?? ""));
+      return { excluded: isExcludedReportQueue(queue.queueId), submit: sourceNumber(raw, ["审核量", "Revisados", "submit", "Submit"]),
         moderation: sourceNumber(raw, ["真实审核时长（毫秒）", "moderation_duration_ms"]),
         collectionValid: !row.sourceCycle || Math.abs(executedAt - expectedAt) <= 90_000 };
     });
@@ -55,7 +59,11 @@ export function prepareAlertReadings(rows: SourceRow[], rawRows: RawSource[]): A
     // A pause still counts as presence. Never infer presence from the planned schedule.
     const observedPresence = rawSources.some((source) => ["presente", "online", "pausa", "revisando", "disponível", "refeição", "treinamento", "reunião", "审核", "审核中", "小休", "用餐", "就餐", "培训", "例会", "待命", "空闲"]
       .includes(String(source.status ?? "").trim().toLowerCase()));
-    return { ...row, sourceValid, observedPresence };
+    const excluded = numbers.filter(point => point.excluded);
+    return { ...row, sourceValid, observedPresence,
+      submit: row.submit === null ? null : row.submit - excluded.reduce((sum, point) => sum + (point.submit ?? 0), 0),
+      moderationMs: row.moderationMs === null ? null : row.moderationMs - excluded.reduce((sum, point) => sum + (point.moderation ?? 0), 0)
+    };
   });
 }
 

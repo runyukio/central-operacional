@@ -1,3 +1,4 @@
+import { EXCLUDED_REPORT_QUEUE_IDS } from "./report-queue-exclusions";
 import { Prisma } from "@prisma/client";
 import { unstable_cache } from "next/cache";
 import { isRealtimeActiveEmployeeStatus } from "@/lib/realtime-employee-status";
@@ -202,13 +203,21 @@ export async function readExecutiveIntervals(options: {
       FROM "RealTimeQueueCycleSummary" q
       JOIN "RealTimeImportBatch" b ON b.id = q."batchId" AND b."cycleDownload" = q."cycleDownload"
       WHERE q."batchId" IN (${Prisma.join(ids)}) AND q.lob = ${lob}
+        AND q."queueId" NOT IN (${Prisma.join(EXCLUDED_REPORT_QUEUE_IDS)})
       GROUP BY q."batchId"
     `),
     prisma.$queryRaw<Agent[]>(Prisma.sql`
       SELECT a."batchId", a."wbLoginNormalized", a."displayName", a."wbLogin",
-        a."rawWbLogin", a."employeeStatus", a.submit, a."moderationMs"
+        a."rawWbLogin", a."employeeStatus", a.submit - COALESCE(excluded.submit, 0) AS submit,
+        a."moderationMs" - COALESCE(excluded.moderation, 0) AS "moderationMs"
       FROM "RealTimeAgentCycleSummary" a
       JOIN "RealTimeImportBatch" b ON b.id = a."batchId" AND b."cycleDownload" = a."cycleDownload"
+      LEFT JOIN LATERAL (
+        SELECT SUM((entry->>'submit')::int)::int AS submit, SUM((entry->>'moderationMs')::float8) AS moderation
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a."queueBreakdown") = 'array'
+          THEN a."queueBreakdown" ELSE '[]'::jsonb END) entry
+        WHERE entry->>'queueId' IN (${Prisma.join(EXCLUDED_REPORT_QUEUE_IDS)})
+      ) excluded ON true
       WHERE a."batchId" IN (${Prisma.join(ids)}) AND a.lob = ${lob}
         AND a."personType" = 'Agente' AND a."crossingStatus" = 'Encontrado'
     `)

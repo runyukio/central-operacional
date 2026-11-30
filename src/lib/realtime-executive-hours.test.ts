@@ -11,12 +11,12 @@ test("Executive accumulates 09H from its opening, closes at 10:00, and keeps the
     CREATE TABLE "RealTimeImportBatch" (id text, status text, "queueRows" int, "cycleDownload" text, "importedAt" timestamp);
     CREATE TABLE "RealTimeQueueCycleSummary" (
       "batchId" text, "cycleDownload" text, lob text, input int, output int,
-      "ahtMs" float8, backlog int, "slaTargetMinutes" int, "maxLatencyMs" float8
+      "ahtMs" float8, backlog int, "slaTargetMinutes" int, "maxLatencyMs" float8, "queueId" text DEFAULT '9527'
     );
     CREATE TABLE "RealTimeAgentCycleSummary" (
       "batchId" text, "cycleDownload" text, lob text, "personType" text, "crossingStatus" text,
       "wbLoginNormalized" text, "displayName" text, "wbLogin" text, "rawWbLogin" text,
-      "employeeStatus" text, submit int, "moderationMs" float8
+      "employeeStatus" text, submit int, "moderationMs" float8, "queueBreakdown" jsonb
     );
   `);
   t.mock.method(prisma, "$queryRaw", async (query: TemplateStringsArray | { text: string; values: unknown[] }, ...values: unknown[]) => {
@@ -29,8 +29,13 @@ test("Executive accumulates 09H from its opening, closes at 10:00, and keeps the
     await db.query('INSERT INTO "RealTimeImportBatch" VALUES ($1, \'SUCCESS\', 1, $2, $3)', [id, cycle, importedAt]);
     await db.query('INSERT INTO "RealTimeQueueCycleSummary" VALUES ($1,$2,\'ADS\',$3,$4,60000,$5,120,3600000)',
       [id, cycle, input, output, backlog]);
+    await db.query(`INSERT INTO "RealTimeQueueCycleSummary"
+      SELECT $1, $2, 'ADS', 10000, 10000, 200000, 5000, 120, 9999999, id
+      FROM (VALUES ('10215'), ('9704')) excluded(id)`, [id, cycle]);
     await db.query('INSERT INTO "RealTimeAgentCycleSummary" VALUES ($1,$2,\'ADS\',\'Agente\',\'Encontrado\',\'wb_a\',\'A\',\'wb_a\',\'wb_a\',\'Ativo\',$3,$4)',
-      [id, cycle, submit, submit * 60_000]);
+      [id, cycle, submit * 2, submit * 120_000]);
+    await db.query('UPDATE "RealTimeAgentCycleSummary" SET "queueBreakdown"=$1 WHERE "batchId"=$2',
+      [JSON.stringify([{queueId: "9704", submit, moderationMs: submit * 60_000}]), id]);
   }
   await add("open", "2026-11-16 09:00", "2026-11-16 11:59:26", 5280, 5453, 11012, 20);
   await add("early", "2026-11-16 09:00", "2026-11-16 12:24:27", 5578, 5558, 11201, 30);

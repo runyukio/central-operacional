@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { QualityWeeklyError as ErrorWithStatus } from "./access";
 import { aggregate, analyze, buildAgents, buildSections, buildCdSampling, buildUploadTrend, casesInReportingWeek, isReportingDay, HISTORY_WEEKS, dayAdd, dateValue, mappingPending, parseMapping, RULE_VERSION, RULE_DEFINITION, weekStart } from "./domain";
 import type { MappingEntry, Snapshot, Validation } from "./domain";
+import { isExcludedReportQueue } from "../report-queue-exclusions";
 import { QUEUE_REPORT_METADATA } from "../queue-report-metadata";
 import { readTables, selectTable, MAX_UPLOAD } from "./workbook";
 import type { QualityStorage } from "./storage";
@@ -95,12 +96,13 @@ export function createQualityWeeklyService(db: PrismaClient, storage: QualitySto
       // Revalidate on the server, with the exact frozen mapping; never trust client metrics.
       const analysis = analyze(table(bytes, imported.asset.filename, imported.sheet), entriesOf(imported.mapping.entries), imported.dateColumn || undefined);
       if (!analysis.valid) throw new ErrorWithStatus("Source validation failed. Revalidate the import.", 422);
-      const cases = casesInReportingWeek(analysis.cases, input.start);
+      const reportCases = analysis.cases.filter(c => !isExcludedReportQueue(c.queueId));
+      const cases = casesInReportingWeek(reportCases, input.start);
       if (!cases.length) throw new ErrorWithStatus("No valid cases exist in the selected moderation week.", 422);
-      const trend = buildUploadTrend(analysis.cases, input.start, input.weekNumber);
+      const trend = buildUploadTrend(reportCases, input.start, input.weekNumber);
       const historyStart = dayAdd(input.start, -7 * (HISTORY_WEEKS - 1));
       const historyEnd = dayAdd(input.start, 4);
-      const contextCases = analysis.cases.filter(c => c.date >= historyStart && c.date <= historyEnd && isReportingDay(c.date));
+      const contextCases = reportCases.filter(c => c.date >= historyStart && c.date <= historyEnd && isReportingDay(c.date));
       return db.$transaction(async tx => {
         // Only this active week can invalidate publication. Other weeks are
         // calculated from this preserved upload, never from mutable heads.
@@ -113,7 +115,7 @@ export function createQualityWeeklyService(db: PrismaClient, storage: QualitySto
         const snapshot: Snapshot = {
           id: randomUUID(), start: input.start, end: dayAdd(input.start, 4), weekNumber: input.weekNumber,
           version: (max._max.version ?? 0) + 1, createdAt: new Date().toISOString(), createdBy: author.name,
-          ruleVersion: RULE_VERSION, ruleDefinition: RULE_DEFINITION, uploadId: imported.id, mappingId: imported.mappingId!, mappings: entriesOf(imported.mapping!.entries),
+          ruleVersion: RULE_VERSION, ruleDefinition: RULE_DEFINITION, uploadId: imported.id, mappingId: imported.mappingId!, mappings: entriesOf(imported.mapping!.entries).filter(m => !isExcludedReportQueue(m.queueId)),
           filename: imported.asset.filename, digest: imported.digest, metrics: aggregate(cases), sections: buildSections(cases), agents: buildAgents(cases),
           trend, cdSampling: buildCdSampling(cases),
         };

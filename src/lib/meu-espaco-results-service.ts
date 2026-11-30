@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { allPerformanceQueueIds, getPerformanceQueueMetadataById, isSupervisorAhtQueue, selectSupervisorQualityDailyRows, visibleQualityRecordSql } from "@/lib/performance-service";
+import { allPerformanceQueueIds, getPerformanceQueueMetadataById, isSupervisorAhtQueue, selectSupervisorQualityDailyRows, reportableQualityQueueSql, visibleQualityRecordSql } from "@/lib/performance-service";
 import { isAbsenceStatus, isScheduledStatus } from "@/lib/attendance-calculation";
 import { spaceDate, spacePeriod } from "@/lib/meu-espaco-filters";
 import { emptySpaceMetric, finishSpaceMetric, spaceLatencyQueueKind, spaceLobFamily, type MetricAccumulator } from "@/lib/meu-espaco-metrics";
@@ -74,7 +74,7 @@ export async function loadTeamPerformanceResults(sourceEmployees: ResultsEmploye
       COUNT(DISTINCT CASE WHEN LOWER(TRIM(q."finalResult"))='correct' THEN q."concatKey" END)::integer AS correct,
       COUNT(DISTINCT q."concatKey")::integer AS total, MAX(q."updatedAt") AS "updatedAt"
       FROM "QualityRecord" q WHERE q."employeeId" IN (${Prisma.join(kapIds)}) AND q."auditDate">=${start} AND q."auditDate"<${end}
-      ${visibleQualityRecordSql} GROUP BY q."employeeId", DATE_TRUNC('day', q."auditDate")`) : Promise.resolve([] as QualityDay[]),
+      ${visibleQualityRecordSql} ${reportableQualityQueueSql} GROUP BY q."employeeId", DATE_TRUNC('day', q."auditDate")`) : Promise.resolve([] as QualityDay[]),
     tnsIds.length ? prisma.$queryRaw<QualityDay[]>(Prisma.sql`SELECT q."employeeId", ''::text AS "supervisorId", DATE_TRUNC('day', q."auditDate") AS "qualityDay",
       GREATEST(SUM(q.sampling)-SUM(q.mislabeled+q.leakage+q."falsePositive"),0)::integer AS correct,
       SUM(q.sampling)::integer AS total, MAX(q."updatedAt") AS "updatedAt"

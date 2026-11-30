@@ -23,6 +23,7 @@ import { isAgentJobTitle } from "@/lib/job-title-normalization";
 import { parseWbLoginBatch } from "@/lib/batch-wb-filter";
 import { getDefaultDatePeriod } from "@/lib/default-date-range";
 import { cleanShiftName } from "@/lib/shift-display";
+import { EXCLUDED_REPORT_QUEUE_IDS } from "./report-queue-exclusions";
 import { isPerformanceAdsQueueId, PERFORMANCE_ADS_QUEUE_IDS } from "@/lib/performance-ads-queues";
 import { buildPerformanceAgentsExportPayload } from "@/lib/performance-agents-export";
 import { getPerformanceAgentShiftProduction } from "@/lib/performance-moderation-duration-service";
@@ -78,6 +79,7 @@ type PerformanceSortDirection = "asc" | "desc";
 type PerformanceProductionGranularity = "hourly" | "daily" | "weekly" | "monthly";
 
 const visibleQualityRecordWhere = {
+  AND: [{ OR: [{ queueId: null }, { queueId: { notIn: [...EXCLUDED_REPORT_QUEUE_IDS] } }] }],
   OR: [
     { importBatchId: null },
     { importBatch: { is: { status: { not: "PROCESSING" } } } }
@@ -95,6 +97,8 @@ export const visibleQualityRecordSql = Prisma.sql`
     )
   )
 `;
+
+export const reportableQualityQueueSql = Prisma.sql`AND (q."queueId" IS NULL OR q."queueId" NOT IN (${Prisma.join(EXCLUDED_REPORT_QUEUE_IDS)}))`;
 
 export type PerformanceQuery = {
   view?: "mine" | "wfh" | "framework";
@@ -762,7 +766,7 @@ export async function getPerformanceQualityDashboard(actor: Actor, query: Perfor
     : Prisma.empty;
   const knownQueueIds = QUALITY_CATEGORIES.flatMap((category) => [...QUALITY_CATEGORY_QUEUE_IDS[category]]);
   const baseLobSql = selectedLob === "ADS"
-    ? Prisma.sql`AND UPPER(COALESCE(l."name", '')) IN ('ADS', 'PROJECT')`
+    ? Prisma.sql`AND UPPER(COALESCE(l."name", '')) IN ('ADS', 'PROJECT') ${reportableQualityQueueSql}`
     : selectedLob === "TNS"
     ? Prisma.sql`AND UPPER(COALESCE(l."name", '')) IN ('VIDEO', 'COMMENTS')`
     : Prisma.sql`AND UPPER(COALESCE(l."name", '')) = ${selectedLob}`;
@@ -1843,7 +1847,7 @@ export async function getPerformanceSupervisorsDashboard(actor: Actor, query: Pe
         COUNT(DISTINCT q."concatKey")::integer AS "total"
       FROM "QualityRecord" q
       INNER JOIN "EmployeeProfile" e ON e."id" = q."employeeId"
-      WHERE q."employeeId" IN (${Prisma.join(adsQualityEmployeeIds)})
+      WHERE q."employeeId" IN (${Prisma.join(adsQualityEmployeeIds)}) ${reportableQualityQueueSql}
         AND q."auditDate" >= ${period.start}
         AND q."auditDate" <= ${period.end}
         AND e."supervisorId" IS NOT NULL
@@ -2315,7 +2319,7 @@ async function getPerformanceAgentQualityByIdentity(
       WHERE q."auditDate" >= ${start}
         AND q."auditDate" <= ${end}
         ${requestedLob === "ADS" || requestedLob === "PROJECT"
-          ? Prisma.sql`AND UPPER(COALESCE(l."name", '')) IN ('ADS', 'PROJECT')`
+          ? Prisma.sql`AND UPPER(COALESCE(l."name", '')) IN ('ADS', 'PROJECT') ${reportableQualityQueueSql}`
           : Prisma.sql`AND UPPER(COALESCE(l."name", '')) = ${requestedLob}`}
         ${ownQualityEmployeeSql}
         ${visibleQualityRecordSql}
@@ -2382,7 +2386,7 @@ async function getPerformanceAgentQualityByPeriodIdentity(
       WHERE q."auditDate" >= ${start}
         AND q."auditDate" <= ${end}
         ${requestedLob === "ADS" || requestedLob === "PROJECT"
-          ? Prisma.sql`AND UPPER(COALESCE(l."name", '')) IN ('ADS', 'PROJECT')`
+          ? Prisma.sql`AND UPPER(COALESCE(l."name", '')) IN ('ADS', 'PROJECT') ${reportableQualityQueueSql}`
           : Prisma.sql`AND UPPER(COALESCE(l."name", '')) = ${requestedLob}`}
         ${ownQualityEmployeeSql}
         ${visibleQualityRecordSql}
@@ -4118,7 +4122,7 @@ async function buildAgentRows(employees: PerformanceEmployee[], period: Period) 
       select: cecQualityMetricSelect
     }),
     prisma.productionRecord.findMany({
-      where: { employeeId: { in: employeeIds }, bzDay: { gte: period.start, lte: period.end } },
+      where: { queueId: { notIn: [...EXCLUDED_REPORT_QUEUE_IDS] }, employeeId: { in: employeeIds }, bzDay: { gte: period.start, lte: period.end } },
       select: productionMetricSelect
     }),
     prisma.performanceCecCpdRecord.findMany({
@@ -4710,7 +4714,7 @@ async function buildFrameworkSnapshots(employees: PerformanceEmployee[], periods
       select: cecQualityMetricSelect
     }),
     prisma.productionRecord.findMany({
-      where: { employeeId: { in: employeeIds }, bzDay: { gte: firstStart, lte: lastEnd } },
+      where: { queueId: { notIn: [...EXCLUDED_REPORT_QUEUE_IDS] }, employeeId: { in: employeeIds }, bzDay: { gte: firstStart, lte: lastEnd } },
       select: productionMetricSelect
     }),
     prisma.schedule.findMany({
@@ -5127,14 +5131,14 @@ async function buildProductionDashboardPanel(period: Period) {
     volumeQueues
   ] = await Promise.all([
     prisma.productionRecord.aggregate({
-      where: { bzDay: { gte: period.start, lte: period.end } },
+      where: { queueId: { notIn: [...EXCLUDED_REPORT_QUEUE_IDS] }, bzDay: { gte: period.start, lte: period.end } },
       _min: { bzDay: true },
       _max: { bzDay: true, bzTime: true },
       _sum: { submitNum: true },
       _count: { _all: true }
     }),
     prisma.performanceQueueVolumeRecord.aggregate({
-      where: { bzDay: { gte: period.start, lte: period.end } },
+      where: { queueId: { notIn: [...EXCLUDED_REPORT_QUEUE_IDS] }, bzDay: { gte: period.start, lte: period.end } },
       _min: { bzDay: true },
       _max: { bzDay: true, bzTime: true },
       _sum: { inputCount: true },
@@ -5147,13 +5151,13 @@ async function buildProductionDashboardPanel(period: Period) {
     }),
     prisma.productionRecord.groupBy({
       by: ["queueId"],
-      where: { bzDay: { gte: period.start, lte: period.end } },
+      where: { queueId: { notIn: [...EXCLUDED_REPORT_QUEUE_IDS] }, bzDay: { gte: period.start, lte: period.end } },
       _count: { _all: true },
       _max: { bzTime: true }
     }),
     prisma.performanceQueueVolumeRecord.groupBy({
       by: ["queueId"],
-      where: { bzDay: { gte: period.start, lte: period.end } },
+      where: { queueId: { notIn: [...EXCLUDED_REPORT_QUEUE_IDS] }, bzDay: { gte: period.start, lte: period.end } },
       _count: { _all: true },
       _max: { bzTime: true }
     })
@@ -5317,7 +5321,7 @@ export function allPerformanceQueueIds() {
 
 async function extendProductionPeriodToLatestRealtimeAds(period: Period): Promise<Period> {
   const latest = await prisma.realTimeQueueCycleSummary.findFirst({
-    where: { lob: "ADS" },
+    where: { lob: "ADS", queueId: { notIn: [...EXCLUDED_REPORT_QUEUE_IDS] } },
     orderBy: { cycleDownload: "desc" },
     select: { cycleDownload: true }
   });
@@ -5345,7 +5349,7 @@ export async function realtimeAdsHourlyInput(period: Period) {
     FROM "RealTimeQueueCycleSummary" summary
     INNER JOIN latest_batches latest ON latest."batchId" = summary."batchId"
       AND latest."cycleDownload" = summary."cycleDownload"
-    WHERE summary."lob" = 'ADS'
+    WHERE summary."lob" = 'ADS' AND summary."queueId" NOT IN (${Prisma.join(EXCLUDED_REPORT_QUEUE_IDS)})
     GROUP BY summary."cycleDownload"
     ORDER BY summary."cycleDownload" ASC
   `);
@@ -5471,10 +5475,10 @@ function performanceQueueFilterSql(lob: string, slaTargetMinutes?: number) {
   const normalizedTarget = Number.isFinite(slaTargetMinutes) && Number(slaTargetMinutes) > 0
     ? Number(slaTargetMinutes)
     : null;
-  if (!lob && normalizedTarget === null) return Prisma.empty;
+  if (!lob && normalizedTarget === null) return Prisma.sql`AND "queueId" NOT IN (${Prisma.join(EXCLUDED_REPORT_QUEUE_IDS)})`;
   if (lob === "N/A") {
     const mappedQueueIds = allPerformanceQueueIds().filter((queueId) => getPerformanceQueueMetadataById(queueId).lob !== "N/A");
-    return mappedQueueIds.length ? Prisma.sql`AND "queueId" NOT IN (${Prisma.join(mappedQueueIds)})` : Prisma.empty;
+    return Prisma.sql`AND "queueId" NOT IN (${Prisma.join([...mappedQueueIds, ...EXCLUDED_REPORT_QUEUE_IDS])})`;
   }
   const queueIds = (lob ? queueIdsByPerformanceLob(lob) : allPerformanceQueueIds())
     .filter((queueId) => normalizedTarget === null || getPerformanceQueueMetadataById(queueId).slaTargetMinutes === normalizedTarget);

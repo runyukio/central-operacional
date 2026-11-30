@@ -16,6 +16,7 @@ import type { Actor } from "@/lib/mock-db";
 import { canAccessExecutiveAdsReport, canAccessRealTime, canAccessRealTimeAgentsReports, canAccessRealTimeQueues } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { isProjectExcludedFromAdsCoverage } from "@/lib/coverage-lob-rules";
+import { isExcludedReportQueue } from "./report-queue-exclusions";
 import { resolveQueueReference } from "@/lib/queue-dictionary";
 import { getQueueReportMetadataById } from "@/lib/queue-report-metadata";
 import { getRealtimeHoursOperationalPresence, type RealtimeHoursPresenceStatus } from "@/lib/realtime-hours-service";
@@ -2450,6 +2451,7 @@ function buildQueueRealtimeViewFromSummaryRows(
 
   const latestRowsByCycle = new Map<string, QueueSummaryReadRow[]>();
   latestRows.forEach((summary) => {
+    if (isExcludedReportQueue(summary.queueId || resolveQueueReference(null, summary.queueName).queueId)) return;
     const current = latestRowsByCycle.get(summary.cycleDownload) ?? [];
     current.push(summary);
     latestRowsByCycle.set(summary.cycleDownload, current);
@@ -2721,7 +2723,7 @@ async function buildQueueRealtimeView(options: RealtimeSnapshotOptions) {
       latestRecords
         .filter((item) => item.cycleDownload === cycle.value)
         .map((item) => ({ rawData: item.rawData, cycleDownload: item.cycleDownload, rowNumber: item.record.rowNumber }))
-    ));
+    ).filter((row) => !isExcludedReportQueue(row.queueId)));
   }
 
   const currentRows = groupedByCycle.get(selectedCycle) ?? [];
@@ -2827,7 +2829,7 @@ async function buildAgentRealtimeViewFromSummaryRows(
 
   const groupedByCycle = new Map<string, AgentCycleRow[]>();
   for (const cycle of cycles) {
-    groupedByCycle.set(cycle.value, (latestRowsByCycle.get(cycle.value) ?? []).map(agentSummaryToCycleRow));
+    groupedByCycle.set(cycle.value, (latestRowsByCycle.get(cycle.value) ?? []).map(agentSummaryToCycleRow).map(applyReportQueueFilter));
   }
 
   const currentRows = groupedByCycle.get(selectedCycle) ?? [];
@@ -3161,7 +3163,7 @@ async function buildAgentRealtimeView(options: RealtimeSnapshotOptions) {
 
   const groupedByCycle = new Map<string, AgentCycleRow[]>();
   for (const cycle of cycles) {
-    groupedByCycle.set(cycle.value, aggregateAgentCycleRows(latestRecords.filter((item) => item.cycleDownload === cycle.value)));
+    groupedByCycle.set(cycle.value, aggregateAgentCycleRows(latestRecords.filter((item) => item.cycleDownload === cycle.value)).map(applyReportQueueFilter));
   }
 
   const currentRows = groupedByCycle.get(selectedCycle) ?? [];
@@ -3706,6 +3708,24 @@ function coercePersonType(value: string): AgentCycleRow["personType"] {
   return "Não encontrado";
 }
 
+function applyReportQueueFilter(row: AgentCycleRow): AgentCycleRow {
+  const queues = row.queueBreakdown.filter(queue => !isExcludedReportQueue(queue.queueId));
+  if (queues.length === row.queueBreakdown.length) return row;
+  const submit = queues.reduce((sum, q) => sum + q.submit, 0);
+  const zeroSubmitAht = queues.filter(q => q.submit === 0 && q.ahtMs !== null);
+  const current = {
+    ...row.current,
+    submit,
+    ahtMs: resolveAhtMs(submit, queues.reduce((sum, q) => sum + q.submit * (q.ahtMs ?? 0), 0),
+      zeroSubmitAht.reduce((sum, q) => sum + q.ahtMs!, 0), zeroSubmitAht.length),
+    moderationMs: queues.reduce((sum, q) => sum + q.moderationMs, 0),
+    timeout: queues.reduce((sum, q) => sum + q.timeout, 0),
+    refresh: queues.reduce((sum, q) => sum + q.refresh, 0),
+    queueCount: queues.length
+  };
+  return { ...row, current, queueBreakdown: queues };
+}
+
 function parseQueueBreakdown(value: Prisma.JsonValue | null): AgentCycleRow["queueBreakdown"] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -3714,7 +3734,7 @@ function parseQueueBreakdown(value: Prisma.JsonValue | null): AgentCycleRow["que
       queueId: stringValue(item.queueId),
       queueName: stringValue(item.queueName),
       submit: Number(item.submit) || 0,
-      ahtMs: Number.isFinite(Number(item.ahtMs)) ? Number(item.ahtMs) : null,
+      ahtMs: item.ahtMs != null && Number.isFinite(Number(item.ahtMs)) ? Number(item.ahtMs) : null,
       moderationMs: Number(item.moderationMs) || 0,
       timeout: Number(item.timeout) || 0,
       refresh: Number(item.refresh) || 0

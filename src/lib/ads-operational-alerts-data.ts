@@ -1,3 +1,4 @@
+import { EXCLUDED_REPORT_QUEUE_IDS } from "./report-queue-exclusions";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { readAdsProductivityAlert } from "./ads-productivity-alert-service";
@@ -63,6 +64,7 @@ async function loadAht(plan: AdsAlertPlan, hourly: NonNullable<Awaited<ReturnTyp
       sum(p."moderationSeconds")::double precision AS seconds,count(DISTINCT p."bzDay"::date)::int AS days
     FROM "ProductionRecord" p JOIN "Lob" l ON l.id=p."lobId"
     WHERE upper(trim(l.name))='ADS' AND p."bzDay">=${addAdsDays(plan.referenceDate,-14)}::date AND p."bzDay"<${plan.referenceDate}::date
+      AND p."queueId" NOT IN (${Prisma.join(EXCLUDED_REPORT_QUEUE_IDS)})
       AND p."submitNum">0 AND p."moderationSeconds">=0
       AND regexp_replace(lower(trim(p."wbLogin")),'[[:space:]]+','','g') IN (${Prisma.join(wbs)}) GROUP BY 1
   `);

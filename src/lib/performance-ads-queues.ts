@@ -70,7 +70,6 @@ export const PERFORMANCE_ADS_QUEUE_IDS = [
   "7963",
   "7968",
   "7966",
-  "10215",
   "10869",
   "7589",
   "9204",
@@ -107,7 +106,6 @@ export const PERFORMANCE_ADS_QUEUE_IDS = [
   "4118",
   "13169",
   "13461",
-  "9704",
   "9626"
 ] as const;
 
