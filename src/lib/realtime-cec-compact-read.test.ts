@@ -3,8 +3,9 @@ import test from "node:test";
 import { prisma } from "./prisma";
 import { mockPrismaDelegate } from "./prisma-test-delegate";
 import { getRealtimeCecReport } from "./realtime-cec-service";
+import { REALTIME_IMPORT_DISABLED_MESSAGE } from "./realtime-feature";
 
-test("CEC read fetches tickets only for selected/previous cycles and keeps historic CPD", async () => {
+test("CEC keeps historic CPD available when a manual refresh is disabled", async () => {
   const rawQuery = prisma.$queryRaw;
   const findMany = prisma.realTimeCecSnapshot.findMany;
   const stamp = new Date("2026-09-06T12:00:00Z");
@@ -20,10 +21,10 @@ test("CEC read fetches tickets only for selected/previous cycles and keeps histo
       return summaries.slice(0, 2).map((row) => ({ ...row, fileName: "sample.csv", source: "freshdesk-cec-cpd-hourly", generatedDate: null,
         rawData: { tickets: [{ ticket: "t1", agentName: "A" }] } }));
     }) as unknown as typeof findMany;
-    const result = await getRealtimeCecReport({ email: "admin@example.invalid", name: "Admin", role: "ADMIN" });
+    const result = await getRealtimeCecReport({ email: "admin@example.invalid", name: "Admin", role: "ADMIN" }, { forceRefresh: true });
     assert.ok("data" in result && result.data);
     assert.equal(result.data.hasData, true);
-    assert.equal(result.data.refreshWarning, "");
+    assert.equal(result.data.refreshWarning, REALTIME_IMPORT_DISABLED_MESSAGE);
     assert.deepEqual(result.data.history.map((row) => [row.totalCpd, row.activeAgents, row.averageCpd]), [[1, 1, 1], [2, 1, 2], [5, 2, 2.5]]);
     assert.equal(result.data.cycles[0].rows, 2);
   } finally {

@@ -10,6 +10,7 @@ import {
   normalizeRole,
   type PermissionUser
 } from "@/lib/permissions";
+import { REALTIME_ENABLED } from "@/lib/realtime-feature";
 import {
   canAccessOwnRealtimeHours,
   canAccessRealtimeHoursActivity,
@@ -42,7 +43,7 @@ export const navSections: NavSection[] = [
     label: "Operação",
     items: [
       { label: "Central Operacional", href: "/central-operacional", icon: "LayoutDashboard", roles: rolesWithCapability("CENTRAL") },
-      { label: "Real Time", href: "/real-time", icon: "MonitorCog", roles: rolesWithCapability("REALTIME_QUEUES") },
+      { label: "Real Time", href: "/real-time", icon: "MonitorCog", roles: rolesWithCapability("REALTIME_QUEUES"), hidden: !REALTIME_ENABLED },
       { label: "Captura de Horas", href: "/captura-horas", icon: "Clock", roles: rolesWithCapability("CAPTURE") },
       { label: "Atividades", href: "/captura-horas/atividade", icon: "MonitorCog", roles: workstationActivityRoles, hidden: true },
       { label: "Necessidade", href: "/staff-cobertura", icon: "UsersRound", roles: rolesWithCapability("STAFF_COVERAGE") },
@@ -64,7 +65,7 @@ export const navSections: NavSection[] = [
     label: "Rotina",
     items: [
       { label: "Meu Espaço", href: "/meu-espaco", icon: "LayoutDashboard", roles: [...meuEspacoRoles] },
-      { label: "Meu Real Time", href: "/meu-real-time", icon: "MonitorCog", roles: personalRoles },
+      { label: "Meu Real Time", href: "/meu-real-time", icon: "MonitorCog", roles: personalRoles, hidden: !REALTIME_ENABLED },
       { label: "Minhas Horas", href: "/minhas-horas", icon: "Clock", roles: personalRoles },
       { label: "Horas Operacionais", href: "/horas-operacionais", icon: "Clock", roles: rolesWithCapability("WORK_HOURS_VIEW") },
       { label: "Report de Turno", href: "/report-turno", icon: "ClipboardCheck", roles: shiftReportRoles },
@@ -130,7 +131,9 @@ export function canAccessPathForRole(pathname: string, userOrRole?: string | Per
   const permissionUser = { ...user, status: user?.status ?? "ACTIVE" };
 
   if (pathname === "/" || pathname === "/alterar-senha") return true;
-  if (pathname === "/meu-real-time" || pathname.startsWith("/meu-real-time/") || pathname === "/api/realtime/me" || pathname.startsWith("/api/realtime/me/")) return canAccessOwnRealtimeHours(permissionUser);
+  if (pathname === "/real-time" || pathname.startsWith("/real-time/")) return REALTIME_ENABLED && canAccessRealTimeQueues(permissionUser);
+  if (pathname === "/meu-real-time" || pathname.startsWith("/meu-real-time/")) return REALTIME_ENABLED && canAccessOwnRealtimeHours(permissionUser);
+  if (pathname === "/api/realtime/me" || pathname.startsWith("/api/realtime/me/")) return canAccessOwnRealtimeHours(permissionUser);
   if (pathname === "/weekly-quality-report" || pathname.startsWith("/weekly-quality-report/") || pathname === "/api/quality-weekly" || pathname.startsWith("/api/quality-weekly/")) return normalizedRole === "ADMIN" || normalizedRole === "WFM";
   if (pathname === "/api/employees/reset-password" || pathname.startsWith("/api/employees/reset-password/")) return canResetEmployeePassword(permissionUser);
   if (pathname === "/meu-espaco" || pathname.startsWith("/meu-espaco/") || pathname === "/api/meu-espaco" || pathname.startsWith("/api/meu-espaco/")) return canAccessMeuEspaco(permissionUser);
@@ -144,7 +147,7 @@ export function canAccessPathForRole(pathname: string, userOrRole?: string | Per
 
   if (normalizedRole === "CLIENT") {
     if (pathname === "/staff-cobertura" || pathname.startsWith("/staff-cobertura/") || pathname === "/api/staff-coverage" || pathname.startsWith("/api/staff-coverage/")) return canAccessStaffCoverage(permissionUser);
-    if (pathname === "/real-time" || pathname.startsWith("/real-time/") || pathname === "/api/realtime" || pathname.startsWith("/api/realtime/")) return canAccessRealTimeQueues(permissionUser);
+    if (pathname === "/api/realtime" || pathname.startsWith("/api/realtime/")) return canAccessRealTimeQueues(permissionUser);
     if (pathname === "/performance" || pathname.startsWith("/performance/") || pathname === "/api/performance" || pathname.startsWith("/api/performance/")) return canAccessPerformance(permissionUser);
     return false;
   }
@@ -153,7 +156,7 @@ export function canAccessPathForRole(pathname: string, userOrRole?: string | Per
   if (pathname === "/staff-cobertura" || pathname.startsWith("/staff-cobertura/") || pathname === "/api/staff-coverage" || pathname.startsWith("/api/staff-coverage/")) return canAccessStaffCoverage(permissionUser);
   if (pathname === "/meu-perfil" || pathname.startsWith("/perfil/")) return personalRoles.includes(normalizedRole);
   if (pathname === "/minhas-horas" || pathname.startsWith("/minhas-horas/") || pathname === "/api/realtime-hours/me" || pathname.startsWith("/api/realtime-hours/me/")) return canAccessOwnRealtimeHours(permissionUser);
-  if (pathname === "/real-time" || pathname.startsWith("/real-time/") || pathname === "/api/realtime" || pathname.startsWith("/api/realtime/")) return canAccessRealTimeQueues(permissionUser);
+  if (pathname === "/api/realtime" || pathname.startsWith("/api/realtime/")) return canAccessRealTimeQueues(permissionUser);
   if (
     pathname === "/captura-horas/atividade"
     || pathname.startsWith("/captura-horas/atividade/")

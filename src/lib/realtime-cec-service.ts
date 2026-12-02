@@ -5,6 +5,7 @@ import type { Actor } from "@/lib/mock-db";
 import { canAccessRealTime } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { fetchRealtimeCecFromFreshdesk, getCurrentCecCycle } from "@/lib/realtime-cec-freshdesk";
+import { REALTIME_ENABLED, REALTIME_IMPORT_DISABLED_MESSAGE } from "@/lib/realtime-feature";
 import { groupRealtimeCycles, selectRealtimeCycle, type RealtimeCycleGrouping } from "@/lib/realtime-hourly-cycles";
 
 const cecRetentionDays = Number.parseInt(process.env.REALTIME_RETENTION_DAYS ?? "3", 10) || 3;
@@ -153,6 +154,10 @@ export async function importRealtimeCecSnapshot(input: RealtimeCecImportInput) {
 }
 
 export async function refreshRealtimeCecFromFreshdesk(options: { force?: boolean } = {}) {
+  if (!REALTIME_ENABLED) {
+    return { success: true, refreshed: false, disabled: true as const, message: REALTIME_IMPORT_DISABLED_MESSAGE };
+  }
+
   const currentCycle = getCurrentCecCycle();
   if (!options.force) {
     const existing = await prisma.realTimeCecSnapshot.findUnique({
@@ -216,7 +221,10 @@ export async function getRealtimeCecReport(actor: Actor, options: { cycleDownloa
   try {
     // Ordinary reads use the hourly import. Only the explicit refresh action
     // (and scheduled job) calls Freshdesk, including when viewing old cycles.
-    if (options.forceRefresh) await refreshRealtimeCecFromFreshdesk({ force: true });
+    if (options.forceRefresh) {
+      const result = await refreshRealtimeCecFromFreshdesk({ force: true });
+      if ("disabled" in result && result.disabled) refreshWarning = result.message;
+    }
   } catch (error) {
     refreshWarning = error instanceof Error ? error.message : "Não foi possível consultar o Data Export CEC.";
     console.warn("[realtime/cec] A atualização do CPD falhou; usando o último snapshot CPD válido.", error);

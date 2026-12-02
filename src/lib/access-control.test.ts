@@ -115,6 +115,28 @@ test("Rifa removida não aparece no menu nem permite acesso direto por qualquer 
   }
 });
 
+test("Real Time e Meu Real Time ficam ocultos e sem acesso direto para todos os perfis", () => {
+  for (const role of allAppRoles) {
+    const user = { role, lob: "ADS", roleTitle: "Agente", status: "ACTIVE" };
+    const items = getNavSections(user).flatMap((section) => section.items);
+    for (const href of ["/real-time", "/meu-real-time"]) {
+      assert.equal(items.some((item) => item.href === href), false, `${role}: ${href}`);
+      assert.equal(canAccessPathForRole(href, user), false, `${role}: ${href}`);
+      assert.equal(canAccessPathForRole(`${href}/qualquer`, user), false, `${role}: ${href}/qualquer`);
+    }
+  }
+
+  const admin = { role: "ADMIN", status: "ACTIVE" };
+  for (const href of ["/captura-horas", "/performance"]) {
+    assert.equal(getNavItems(admin).some((item) => item.href === href), true, href);
+    assert.equal(canAccessPathForRole(href, admin), true, href);
+  }
+  assert.equal(canAccessPathForRole("/api/realtime/latest", admin), true);
+  const collaborator = { role: "COLABORADOR", status: "ACTIVE" };
+  assert.equal(getNavItems(collaborator).some((item) => item.href === "/minhas-horas"), true);
+  assert.equal(canAccessPathForRole("/minhas-horas", collaborator), true);
+});
+
 test("POC ADS acessa Meus Dados sem acesso à Performance geral", () => {
   const poc = { role: "POC", roleTitle: "Agente", lob: "ADS", status: "ACTIVE" };
 

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 import { sendLatestAdsBacklogHourlyReport } from "@/lib/ads-executive-webhook-service";
+import { REALTIME_ENABLED } from "@/lib/realtime-feature";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -22,6 +23,9 @@ async function handleRequest(request: Request) {
   const authorization = request.headers.get("authorization") ?? "";
   if (!safeEqual(authorization, `Bearer ${secret}`)) {
     return Response.json({ success: false, error: "Unauthorized." }, { status: 401 });
+  }
+  if (!REALTIME_ENABLED) {
+    return Response.json({ success: true, sent: false, skipped: true, status: "disabled" });
   }
 
   try {
