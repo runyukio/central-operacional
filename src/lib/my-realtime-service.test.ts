@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import { getMyRealtime, myRealtimeData } from "./my-realtime-service";
 import { mockPrismaDelegate } from "./prisma-test-delegate";
 import { prisma } from "./prisma";
-import { canAccessPathForRole, getNavSections } from "./navigation";
+import { canAccessPathForRole } from "./navigation";
 
 const now = new Date("2026-11-05T12:00:00Z");
 const actor = { email: "own@example.test", name: "Ana Silva", role: "COLABORADOR" as const };
@@ -231,10 +231,9 @@ test("serviço noturno consulta a escala de origem e entrega 22h, 23h, 00h, 01h 
   assert.equal(timeline.mock.calls[0].arguments[0]?.date, "2026-11-04");
 });
 
-test("menu Rotina e API pessoal permitem colaborador e bloqueiam cliente/inativo", () => {
+test("API pessoal permite colaborador e bloqueia cliente/inativo", () => {
   const own = { ...actor, status: "ACTIVE" };
-  assert.ok(getNavSections(own).find((section) => section.label === "Rotina")?.items.some((item) => item.href === "/meu-real-time"));
-  for (const path of ["/meu-real-time", "/api/realtime/me", "/api/realtime/me/anything"]) {
+  for (const path of ["/api/realtime/me", "/api/realtime/me/anything"]) {
     assert.equal(canAccessPathForRole(path, own), true);
     assert.equal(canAccessPathForRole(path, { role: "CLIENT", status: "ACTIVE" }), false);
     assert.equal(canAccessPathForRole(path, { ...own, status: "INACTIVE" }), false);

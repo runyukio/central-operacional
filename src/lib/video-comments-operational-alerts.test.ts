@@ -97,6 +97,6 @@ test("verification token is limited to dry-run; real execution requires cron aut
 });
 test("cron routes bypass browser sessions, keep API protection elsewhere, and trace both fonts",()=>{
   const middleware=readFileSync("src/middleware.ts","utf8"),matcher=JSON.parse(middleware.match(/matcher: (\[[^\n]+\])/u)![1]),crons=JSON.parse(readFileSync("vercel.json","utf8")).crons;
-  for(const suffix of ["operational-alerts","shift-alerts"]){const route="/api/cron/video-comments-"+suffix;assert.equal(unstable_doesMiddlewareMatch({config:{matcher},url:"https://test"+route}),false);assert.ok(crons.some((c:{path:string})=>c.path===route));assert.ok(readFileSync("next.config.mjs","utf8").includes(route));}
+  for(const suffix of ["operational-alerts","shift-alerts"]){const route="/api/cron/video-comments-"+suffix;assert.equal(unstable_doesMiddlewareMatch({config:{matcher},url:"https://test"+route}),false);assert.equal(crons.some((c:{path:string})=>c.path===route),suffix==="shift-alerts");assert.ok(readFileSync("next.config.mjs","utf8").includes(route));}
   assert.equal(unstable_doesMiddlewareMatch({config:{matcher},url:"https://test/api/performance"}),true);
 });

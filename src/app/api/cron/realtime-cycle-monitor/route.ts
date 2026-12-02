@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { runCycleMonitor } from "@/lib/realtime-cycle-monitor-service";
+import { REALTIME_ENABLED } from "@/lib/realtime-feature";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -12,6 +13,7 @@ async function handle(request: Request, test = false) {
   try {
     const testId = test ? request.headers.get("idempotency-key") ?? "" : undefined;
     if (test && !/^[a-zA-Z0-9_-]{8,80}$/.test(testId!)) return Response.json({ error: "A valid test idempotency key is required" }, { status: 400 });
+    if (!REALTIME_ENABLED) return Response.json({ status: "disabled" }, { headers: { "Cache-Control": "no-store" } });
     const result = await runCycleMonitor({ testId, dryRun });
     return Response.json(result, { status: result.status === "uncertain" ? 502 : 200, headers: { "Cache-Control": "no-store" } });
   } catch {

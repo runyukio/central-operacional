@@ -3,11 +3,21 @@ import { NextResponse } from "next/server";
 import { getApiActor } from "@/lib/api-actor";
 import { canAccessRealTime } from "@/lib/permissions";
 import { importRealtimeCecSnapshot } from "@/lib/realtime-cec-service";
+import { REALTIME_ENABLED, REALTIME_IMPORT_DISABLED_MESSAGE } from "@/lib/realtime-feature";
 import { validateRealtimeImportToken } from "@/lib/realtime-service";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  if (!REALTIME_ENABLED) {
+    return NextResponse.json({
+      success: false,
+      disabled: true,
+      error: REALTIME_IMPORT_DISABLED_MESSAGE,
+      message: REALTIME_IMPORT_DISABLED_MESSAGE
+    }, { status: 410 });
+  }
+
   const authorization = request.headers.get("authorization");
   if (authorization) {
     const tokenValidation = validateRealtimeImportToken(authorization);

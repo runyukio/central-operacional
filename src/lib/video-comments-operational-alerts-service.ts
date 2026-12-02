@@ -3,6 +3,7 @@ import {validateAdsAlertWebhook} from "./ads-productivity-alert-core";
 import {deliverOperationalReport,operationalCronAuthorized} from "./ads-operational-alerts-service";
 import {VIDEO_COMMENTS_ALERT_LOBS,videoCommentsPendingReport,type VideoCommentsAlertLob} from "./video-comments-operational-alerts-core";
 import {createVideoCommentsDataContext,readVideoCommentsOperationalReport} from "./video-comments-operational-alerts-data";
+import { REALTIME_ENABLED } from "./realtime-feature";
 
 export async function runVideoCommentsOperationalAlerts(channel:AdsAlertChannel,options:{now?:Date;dryRun?:boolean}={},dependencies:{
   read?:(lob:VideoCommentsAlertLob,plan:AdsAlertPlan,now:Date)=>Promise<AdsOperationalReport>;
@@ -40,6 +41,9 @@ export async function videoCommentsOperationalCronResponse(request:Request,chann
   if(!secret?.trim())return Response.json({success:false,error:"Cron is not configured."},{status:503,headers:{"Cache-Control":"no-store"}});
   const mode=videoCommentsCronRequestMode(request,secret,process.env.VIDEO_COMMENTS_OPERATIONAL_ALERTS_VERIFY_SECRET);
   if(!mode)return Response.json({success:false,error:"Unauthorized."},{status:401,headers:{"Cache-Control":"no-store"}});
+  if (channel === "hourly" && !REALTIME_ENABLED) {
+    return Response.json({ success: true, status: "disabled", reports: [] }, { headers: { "Cache-Control": "no-store" } });
+  }
   try{
     const dryRun=mode==="preview";
     const result=await runVideoCommentsOperationalAlerts(channel,{dryRun});

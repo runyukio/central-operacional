@@ -1,40 +1,20 @@
 {
   "crons": [
     {
-      "path": "/api/cron/video-comments-operational-alerts",
-      "schedule": "3 * * * *"
-    },
-    {
       "path": "/api/cron/video-comments-shift-alerts",
       "schedule": "0 3,12,18,21 * * *"
-    },
-    {
-      "path": "/api/cron/ads-operational-alerts",
-      "schedule": "3 * * * *"
     },
     {
       "path": "/api/cron/ads-shift-alerts",
       "schedule": "0 3,12,18,21 * * *"
     },
     {
-      "path": "/api/cron/realtime-cycle-monitor",
-      "schedule": "* * * * *"
-    },
-    {
       "path": "/api/cron/realtime-hours-archive",
       "schedule": "15 * * * *"
     },
     {
-      "path": "/api/cron/realtime-cec",
-      "schedule": "20 * * * *"
-    },
-    {
       "path": "/api/cron/shift-changes-effective",
       "schedule": "0 * * * *"
-    },
-    {
-      "path": "/api/cron/ads-backlog-hourly-report",
-      "schedule": "59 * * * *"
     }
   ]
 }

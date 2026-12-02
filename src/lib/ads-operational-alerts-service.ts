@@ -6,6 +6,7 @@ import { uploadAdsAlertImage } from "./ads-productivity-alert-kim";
 import { adsAlertPlans, adsPendingReport, adsPreviewDispatchTime, type AdsAlertChannel, type AdsAlertPlan, type AdsOperationalReport } from "./ads-operational-alerts-core";
 import { createOperationalDataContext, readOperationalReport } from "./ads-operational-alerts-data";
 import { operationalReportPages, renderOperationalReportPng } from "./ads-operational-alerts-image";
+import { REALTIME_ENABLED } from "./realtime-feature";
 
 export type AdsOperationalDeliveryStore = {
   claim(key: string, digest: string): Promise<boolean>;
@@ -95,6 +96,9 @@ export async function operationalCronResponse(request: Request, channel: AdsAler
   const secret=process.env.CRON_SECRET;
   if (!secret?.trim()) return Response.json({ success:false,error:"Cron is not configured." },{ status:503,headers:{ "Cache-Control":"no-store" } });
   if (!operationalCronAuthorized(request,secret)) return Response.json({ success:false,error:"Unauthorized." },{ status:401,headers:{ "Cache-Control":"no-store" } });
+  if (channel === "hourly" && !REALTIME_ENABLED) {
+    return Response.json({ success: true, status: "disabled", reports: [] }, { headers: { "Cache-Control": "no-store" } });
+  }
   try {
     const dryRun=new URL(request.url).searchParams.get("dryRun")==="true";
     const result=await runOperationalAlerts(channel,{ dryRun });
