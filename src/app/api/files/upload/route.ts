@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getApiActor } from "@/lib/api-actor";
+import { EQUIPMENT_DISABLED_MESSAGE, EQUIPMENT_ENABLED } from "@/lib/equipment-feature";
 import { recordErrorLog } from "@/lib/mock-db";
 import { prisma } from "@/lib/prisma";
 import { genericUploadOwnershipError } from "@/lib/generic-upload-ownership";
@@ -13,6 +14,9 @@ export async function POST(request: Request) {
     const formData = await request.formData();
     const file = formData.get("file");
     const bucket = String(formData.get("bucket") ?? "");
+    if (!EQUIPMENT_ENABLED && bucket === "equipment-evidence") {
+      return NextResponse.json({ error: EQUIPMENT_DISABLED_MESSAGE }, { status: 410 });
+    }
     const category = String(formData.get("category") ?? bucket);
     const entity = String(formData.get("entity") ?? "");
     const entityId = String(formData.get("entityId") ?? "");

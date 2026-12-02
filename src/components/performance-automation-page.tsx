@@ -6,6 +6,7 @@ import type { AgentModerationDuration } from "@/lib/performance-moderation-durat
 import { formatSupervisorLatency, type SupervisorSla } from "@/lib/performance-supervisors-sla";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FORECAST_ENABLED } from "@/lib/forecast-feature";
 import { buildForecastDisplay, forecastCycleLabel, type ForecastDisplayRow, type ForecastPayload } from "@/lib/volume-forecast-display";
 import dynamic from "next/dynamic";
 import { useSpaceRead } from "./meu-espaco/shared";
@@ -512,7 +513,7 @@ export function PerformanceAutomationPage() {
   }, [loadQueue]);
 
   useEffect(() => {
-    if (activeTab !== "forecast") return;
+    if (!FORECAST_ENABLED || activeTab !== "forecast") return;
     let timer: number | undefined;
     const refreshVisibleForecast = () => {
       if (timer !== undefined) window.clearInterval(timer);
@@ -581,7 +582,7 @@ export function PerformanceAutomationPage() {
   const queueRows = queuePayload?.trend ?? [];
   const baseQueueSummary = useMemo(() => summarizeQueueRows(basePayload?.queues ?? []), [basePayload]);
   const forecast = useMemo(
-    () => buildForecastDisplay(forecastPayload, forecastHorizon, forecastView),
+    () => FORECAST_ENABLED ? buildForecastDisplay(forecastPayload, forecastHorizon, forecastView) : null,
     [forecastPayload, forecastHorizon, forecastView]
   );
 
@@ -623,7 +624,7 @@ export function PerformanceAutomationPage() {
         <TabButton active={activeTab === "queue"} icon={Rows3} label="Dados de fila" onClick={() => setActiveTab("queue")} />
         <TabButton active={activeTab === "agents"} icon={Users} label="Agentes" onClick={() => setActiveTab("agents")} />
         <TabButton active={activeTab === "supervisors"} icon={ShieldCheck} label="Supervisores" onClick={() => setActiveTab("supervisors")} />
-        <TabButton active={activeTab === "forecast"} icon={LineChartIcon} label="Forecast" onClick={() => setActiveTab("forecast")} />
+        {FORECAST_ENABLED ? <TabButton active={activeTab === "forecast"} icon={LineChartIcon} label="Forecast" onClick={() => setActiveTab("forecast")} /> : null}
         <TabButton active={activeTab === "quality"} icon={ShieldCheck} label="Qualidade" onClick={() => setActiveTab("quality")} />
       </div>
 
@@ -695,7 +696,7 @@ export function PerformanceAutomationPage() {
           onEndDateChange={setSupervisorEndDate}
           onRefresh={() => void loadSupervisors()}
         />
-      ) : activeTab === "forecast" ? (
+      ) : FORECAST_ENABLED && activeTab === "forecast" && forecast ? (
         <ForecastViewPanel
           loading={loadingForecast && !forecastPayload}
           model={forecast}

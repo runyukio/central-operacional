@@ -343,6 +343,14 @@ test("GLOBAL visualiza a operação sem alterar dados", () => {
   }
 });
 
+test("Equipamentos e Logística fica oculto para todos os perfis", () => {
+  for (const role of allAppRoles) {
+    assert.equal(getNavItems(role).some((item) => item.href === "/equipamentos"), false, role);
+  }
+  assert.equal(getNavItems("ADMIN").some((item) => item.href === "/configuracoes"), true);
+  assert.equal(getNavItems("TI").some((item) => item.href === "/meu-perfil"), true);
+});
+
 test("Coordenador e Gerente usam a matriz de GESTOR", () => {
   assert.equal(normalizeAccessRole("COORDENADOR"), "GESTOR");
   assert.equal(normalizeAccessRole("GERENTE"), "GESTOR");
