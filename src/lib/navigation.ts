@@ -1,5 +1,6 @@
 import type { AppRole } from "@/lib/demo-auth";
 import { rolesWithCapability } from "@/lib/access-control";
+import { EQUIPMENT_ENABLED } from "@/lib/equipment-feature";
 import { canAccessMeuEspaco, meuEspacoRoles } from "@/lib/meu-espaco-access";
 import {
   canAccessOwnPerformance,
@@ -85,7 +86,7 @@ export const navSections: NavSection[] = [
   {
     label: "Suporte",
     items: [
-      { label: "Equipamentos e Logística", href: "/equipamentos", icon: "MonitorCog", roles: rolesWithCapability("EQUIPMENT_VIEW") },
+      { label: "Equipamentos e Logística", href: "/equipamentos", icon: "MonitorCog", roles: rolesWithCapability("EQUIPMENT_VIEW"), hidden: !EQUIPMENT_ENABLED },
       { label: "Configurações", href: "/configuracoes", icon: "Settings", roles: rolesWithCapability("SETTINGS") }
     ]
   }

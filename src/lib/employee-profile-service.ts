@@ -4,6 +4,7 @@ import type { Actor } from "@/lib/mock-db";
 import { createNotFoundError, createPermissionError, createServerError, type ApiErrorPayload } from "@/lib/api-errors";
 import { getEmployeeBillingPreview } from "@/lib/billing-service";
 import { getDefaultDatePeriod } from "@/lib/default-date-range";
+import { EQUIPMENT_ENABLED } from "@/lib/equipment-feature";
 import { getEmployeePerformanceSummary } from "@/lib/performance-service";
 import {
   canAccessEmployeeMap,
@@ -128,7 +129,7 @@ export async function getEmployeeProfileDashboard(actor: Actor, employeeId?: str
       profileSection("schedule", employee.id, buildScheduleSummary(employee.id, period)),
       profileSection("work_hours", employee.id, buildWorkHoursSummary(employee.id, period)),
       profileSection("requests", employee.id, buildRequestsSummary(employee)),
-      profileSection("equipment", employee.id, buildEquipmentSummary(employee.id)),
+      EQUIPMENT_ENABLED ? profileSection("equipment", employee.id, buildEquipmentSummary(employee.id)) : { total: 0, items: [] },
       profileSection("mood", employee.id, buildMoodSummary(employee.id, period)),
       profileSection("performance", employee.id, buildPerformanceSummary(viewer, employee, period)),
       canViewBillingPreview
@@ -163,7 +164,7 @@ export async function getEmployeeProfileDashboard(actor: Actor, employeeId?: str
       viewerRole,
       isOwnProfile,
       employeeId: employee.id,
-      sections: 7 + Number(Boolean(billing)) + Number(Boolean(anonymousFeedbacks))
+      sections: 6 + Number(EQUIPMENT_ENABLED) + Number(Boolean(billing)) + Number(Boolean(anonymousFeedbacks))
     });
     return response;
   } catch (error) {

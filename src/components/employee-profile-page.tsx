@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { EmptyState, PageHeader, Panel, StatCard, StatusBadge } from "@/components/ui/primitives";
+import { EQUIPMENT_ENABLED } from "@/lib/equipment-feature";
 import { cn } from "@/lib/utils";
 
 type ProfilePayload = {
@@ -468,27 +469,29 @@ export function EmployeeProfilePage({ employeeId }: { employeeId?: string }) {
           </Panel>
         </div>
 
-        <div className="grid min-w-0 gap-4 xl:col-span-12 xl:grid-cols-2">
-          <Panel title="Equipamentos" action="Ver todos" actionOnClick={() => window.location.assign(profileLinks.equipment)}>
-            {data.equipments.items.length ? (
-              <div className="grid gap-2">
-                {data.equipments.items.map((item) => (
-                  <div key={item.id} className="flex min-w-0 items-center gap-3 rounded-lg border border-border bg-white p-3">
-                    <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-600">
-                      <Laptop className="h-5 w-5" />
+        <div className={cn("grid min-w-0 gap-4 xl:col-span-12", EQUIPMENT_ENABLED && "xl:grid-cols-2")}>
+          {EQUIPMENT_ENABLED ? (
+            <Panel title="Equipamentos" action="Ver todos" actionOnClick={() => window.location.assign(profileLinks.equipment)}>
+              {data.equipments.items.length ? (
+                <div className="grid gap-2">
+                  {data.equipments.items.map((item) => (
+                    <div key={item.id} className="flex min-w-0 items-center gap-3 rounded-lg border border-border bg-white p-3">
+                      <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-600">
+                        <Laptop className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-extrabold text-navy-950">{item.model || item.type}</p>
+                        <p className="truncate text-xs font-semibold text-muted">Série: {item.serial || "Não informado"} • Entrega: {item.deliveredAt || "Não informada"}</p>
+                      </div>
+                      <StatusBadge status={item.status} />
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-extrabold text-navy-950">{item.model || item.type}</p>
-                      <p className="truncate text-xs font-semibold text-muted">Série: {item.serial || "Não informado"} • Entrega: {item.deliveredAt || "Não informada"}</p>
-                    </div>
-                    <StatusBadge status={item.status} />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <EmptyState title="Sem equipamento vinculado" description="Equipamentos aparecerão aqui quando houver vínculo ativo." />
-            )}
-          </Panel>
+                  ))}
+                </div>
+              ) : (
+                <EmptyState title="Sem equipamento vinculado" description="Equipamentos aparecerão aqui quando houver vínculo ativo." />
+              )}
+            </Panel>
+          ) : null}
 
           <Panel title="Dados Cadastrais">
             <div className="grid gap-2 text-sm sm:grid-cols-2">

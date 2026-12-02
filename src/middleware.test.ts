@@ -74,6 +74,48 @@ test("Rifa encerrada bloqueia links antigos e todos os métodos sem consultar se
   }
 });
 
+test("Forecast desativado retorna 410 na rota exata antes da autenticação", async () => {
+  const response = await requestAs("/api/performance/forecast?lob=ADS");
+  assert.equal(response.status, 410);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await response.json(), {
+    success: false,
+    error: "O Forecast está desativado.",
+    message: "O Forecast está desativado."
+  });
+
+  for (const path of ["/api/performance", "/api/performance/forecast-other", "/api/staff-coverage/ads/planning"]) {
+    assert.equal((await requestAs(path)).status, 401, path);
+  }
+});
+
+test("Equipamentos e Logística desativado bloqueia a página e as APIs para todos os métodos", async () => {
+  const routes = [
+    "/equipamentos",
+    "/equipamentos/antigo",
+    "/api/equipment",
+    "/api/equipment/export",
+    "/api/equipment/template",
+    "/api/equipment/import/preview",
+    "/api/equipment/import/commit",
+    "/api/equipment-tickets"
+  ];
+  const message = "O módulo de Equipamentos e Logística está desativado.";
+  for (const route of routes) {
+    for (const method of ["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD", "OPTIONS"]) {
+      const response = await middleware(new NextRequest(`http://localhost${route}`, { method }));
+      assert.equal(response.status, 410, `${method} ${route}`);
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+      assert.equal(response.headers.get("x-middleware-next"), null);
+      if (route.startsWith("/api/")) assert.equal((await response.json()).message, message);
+      else assert.equal(await response.text(), message);
+    }
+  }
+  for (const route of ["/api/requests", "/api/files/upload", "/api/equipment-other"]) {
+    assert.equal((await requestAs(route)).status, 401, route);
+  }
+});
+
 test("middleware permits password reset only for active ADMIN and WFM", async () => {
   for (const role of ["ADMIN", "WFM"]) {
     const response = await requestAs("/api/employees/reset-password", { role });

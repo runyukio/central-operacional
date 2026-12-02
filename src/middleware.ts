@@ -5,8 +5,8 @@ import type { NextRequest } from "next/server";
 import { canAccessBilling } from "@/lib/billing-permissions";
 import { canAccessFinanceiro } from "@/lib/financeiro-permissions";
 import { canAccessPathForRole, getDefaultPathForRole } from "@/lib/navigation";
+import { getDisabledFeatureMessage } from "@/lib/retired-features";
 import { validateCurrentSessionToken } from "@/lib/session-validation";
-import { isRetiredFeaturePath } from "@/lib/retired-features";
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -14,12 +14,12 @@ export async function middleware(request: NextRequest) {
       pathname === "/captura-horas/atividade" || pathname.startsWith("/captura-horas/atividade/")) {
     return new NextResponse(null, { status: 404 });
   }
-  if (isRetiredFeaturePath(pathname)) {
-    const message = "A Rifa foi encerrada e removida do site.";
+  const disabledMessage = getDisabledFeatureMessage(pathname);
+  if (disabledMessage) {
     const headers = { "Cache-Control": "no-store" };
     return pathname.startsWith("/api/")
-      ? NextResponse.json({ success: false, error: message, message }, { status: 410, headers })
-      : new NextResponse(message, { status: 410, headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
+      ? NextResponse.json({ success: false, error: disabledMessage, message: disabledMessage }, { status: 410, headers })
+      : new NextResponse(disabledMessage, { status: 410, headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   }
   const originalToken = await getToken({ req: request });
   const token = originalToken ? await validateCurrentSessionToken(originalToken) : null;
