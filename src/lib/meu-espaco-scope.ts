@@ -5,6 +5,7 @@ import { normalizeRole } from "@/lib/permissions";
 import { isAgentJobTitle } from "@/lib/job-title-normalization";
 import { canRespondMeuEspaco, MeuEspacoError, resolveMeuEspacoSupervisor } from "@/lib/meu-espaco-access";
 import { isActiveSpaceSupervisor, isCurrentSpacePartner } from "@/lib/meu-espaco-supervisors";
+import { WORK_HOUR_JUSTIFICATIONS_ENABLED } from "@/lib/work-hour-justifications-feature";
 
 const profileSelect = {
   id: true, fullName: true, wbLogin: true, roleTitle: true, operationalStatus: true, deletedAt: true,
@@ -25,7 +26,12 @@ export async function getMeuEspacoScope(actor: Actor, requestedSupervisor?: stri
   const broad = role !== "SUPERVISOR";
   // Includes transferred partners only when they have hours still assigned to the selected owner.
   const resultProfiles = await prisma.employeeProfile.findMany({
-    where: { deletedAt: null, ...(supervisorId ? { OR: [{ supervisorId }, { id: supervisorId }, { adherenceJustifications: { some: { supervisorId } } }, { overtimeReviews: { some: { supervisorId } } }] } : {}) },
+    where: { deletedAt: null, ...(supervisorId ? { OR: [
+      { supervisorId },
+      { id: supervisorId },
+      ...(WORK_HOUR_JUSTIFICATIONS_ENABLED ? [{ adherenceJustifications: { some: { supervisorId } } }] : []),
+      { overtimeReviews: { some: { supervisorId } } }
+    ] } : {}) },
     select: profileSelect
   });
   const profiles = resultProfiles.filter(isCurrentSpacePartner);

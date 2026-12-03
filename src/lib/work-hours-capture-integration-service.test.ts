@@ -16,6 +16,7 @@ import { CaptureBatchError, captureImportNeedsReview, processCaptureImportDays }
 import { reviewWorkHourOvertime } from "./work-hours-overtime-service";
 import { captureOvertimeOutcome } from "./work-hours-overtime";
 import { calculateOperationalHours } from "./work-hours-capture-integration-core";
+import { WORK_HOUR_JUSTIFICATIONS_DISABLED_MESSAGE } from "./work-hour-justifications-feature";
 
 const day = "2026-09-03";
 const date = new Date(`${day}T00:00:00.000Z`);
@@ -458,25 +459,26 @@ test("lote com apenas bloqueios cadastrais também abre revisão e acumula todos
   assert.equal(captureImportNeedsReview({ imported: 0, unchanged: 0, divergences: 1, ignored: 0 }), true);
 });
 
-test("baixa aderência usa total calculado: 6:59 + 0:30 pede justificativa, 7:00 + 0:30 dispensa", async (t) => {
+test("captura abaixo de 7:30 consolida o total calculado sem pedir justificativa", async (t) => {
   const f = fixture(t, { employeeProfile: [employee("low"), employee("threshold")], schedule: [slot("low"), slot("threshold")] });
   f.capture("low", 6 + 59 / 60); f.capture("threshold", 7);
   await commitCaptureWorkHoursImport(actor, { shiftDate: day });
-  assert.deepEqual(f.state.workHourAdherenceJustification.map((row) => row.employeeId), ["low"]);
+  assert.deepEqual(f.state.workHourRecord.map((row) => [row.employeeId, Math.round(row.effectiveHours * 60)]), [["low", 449], ["threshold", 450]]);
+  assert.equal(f.state.workHourAdherenceJustification.length, 0);
+  assert.equal(f.state.notification.length, 0);
   assert.equal(f.state.workHourOvertimeReview.length, 0);
 });
 
-test("reimportar baixa aderência como excedente cancela justificativa e alerta, preserva histórico e pede decisão", async (t) => {
-  const f = fixture(t, { employeeProfile: [employee("agent", { supervisorId: "sup" }), employee("sup", { roleTitle: "Supervisor", userId: "sup-user" })], schedule: [slot()] });
+test("reimportar uma jornada curta com excedente preserva a justificativa antiga e pede decisão de hora extra", async (t) => {
+  const historical = adherence("legacy", "agent", { supervisorId: "sup", status: "JUSTIFIED", justification: "Motivo anterior" });
+  const f = fixture(t, { employeeProfile: [employee("agent", { supervisorId: "sup" }), employee("sup", { roleTitle: "Supervisor", userId: "sup-user" })],
+    schedule: [slot()], workHourAdherenceJustification: [historical] });
   f.capture("agent", 6);
   await commitCaptureWorkHoursImport(actor, { shiftDate: day });
-  const justification = f.state.workHourAdherenceJustification[0];
-  await answerWorkHourAdherenceJustification(actor, { id: justification.id, justification: "Motivo anterior" });
   f.timeline.rows[0].activeMs = 8 * hour;
   await commitCaptureWorkHoursImport(actor, { shiftDate: day, confirmReprocessing: true });
-  assert.equal(justification.status, "CANCELLED");
-  assert.ok(f.state.notification.filter((row) => row.entity === "WorkHourAdherenceJustification").every((row) => row.isRead));
-  assert.ok(f.state.auditLog.some((row) => row.entityId === justification.id && row.previousValue?.justification === "Motivo anterior"));
+  assert.deepEqual(f.state.workHourAdherenceJustification, [historical]);
+  assert.ok(f.state.notification.every((row) => row.entity !== "WorkHourAdherenceJustification"));
   assert.equal(f.state.workHourOvertimeReview[0].status, "PENDING");
   assert.equal(f.state.workHourRecord[0].actualHours, 8.5);
   assert.equal(f.state.workHourRecord[0].effectiveHours, 8);
@@ -546,17 +548,16 @@ test("falha na exclusão reverte a limpeza de aderência, notificações e audit
   assert.deepEqual(f.state, before);
 });
 
-test("reimportar horas excluídas recria a pendência sem reutilizar a resposta anterior", async (t) => {
-  const f = fixture(t, { employeeProfile: [employee()], schedule: [slot()] });
+test("reimportar horas excluídas mantém cancelada a pendência antiga e consolida as horas", async (t) => {
+  const f = fixture(t, { employeeProfile: [employee()], schedule: [slot()],
+    workHourAdherenceJustification: [adherence("legacy", "agent", { status: "JUSTIFIED", justification: "Resposta original" })] });
   f.capture("agent", 6);
   await commitCaptureWorkHoursImport(actor, { shiftDate: day });
-  const id = f.state.workHourAdherenceJustification[0].id;
-  await answerWorkHourAdherenceJustification(actor, { id, justification: "Resposta original" });
   await deleteWorkHourRecord(actor, { workHourRecordId: f.state.workHourRecord[0].id });
   await commitCaptureWorkHoursImport(actor, { shiftDate: day });
   assert.equal(f.state.workHourAdherenceJustification.length, 1);
-  assert.equal(f.state.workHourAdherenceJustification[0].status, "PENDING");
-  assert.equal(f.state.workHourAdherenceJustification[0].justification, null);
+  assert.equal(f.state.workHourAdherenceJustification[0].status, "CANCELLED");
+  assert.equal(f.state.workHourRecord[0].actualHours, 6.5);
 });
 
 test("exporta XLSX válido com pendentes e justificadas, sem órfãos ou registros fora do período", async (t) => {
@@ -582,14 +583,14 @@ test("exporta XLSX válido com pendentes e justificadas, sem órfãos ou registr
   assert.equal(mutations(f.calls).length, 0);
 });
 
-test("reimportação não recupera justificativa órfã de exclusão anterior à correção", async (t) => {
+test("reimportação preserva a justificativa histórica órfã de exclusão anterior", async (t) => {
   const f = fixture(t, { employeeProfile: [employee()], schedule: [slot()],
     workHourAdherenceJustification: [adherence("legacy", "agent", { status: "JUSTIFIED", justification: "Resposta antiga" })] });
   f.capture("agent", 6);
   await commitCaptureWorkHoursImport(actor, { shiftDate: day });
-  assert.equal(f.state.workHourAdherenceJustification[0].status, "PENDING");
-  assert.equal(f.state.workHourAdherenceJustification[0].justification, null);
-  assert.equal(f.state.auditLog.find((r) => r.entityId === "legacy" && r.action === "EXCLUSAO")!.previousValue.justification, "Resposta antiga");
+  assert.equal(f.state.workHourAdherenceJustification[0].status, "JUSTIFIED");
+  assert.equal(f.state.workHourAdherenceJustification[0].justification, "Resposta antiga");
+  assert.ok(f.state.auditLog.every((row) => row.entityId !== "legacy"));
 });
 
 test("filtros independentes combinam período/LOB/turno/parceiro/supervisor/status na consulta e no XLSX, sem escrita", async (t) => {
@@ -773,7 +774,7 @@ test("resumo usa permissão do banco e escopo registrado do supervisor, não fil
   assert.equal(queries.length, count);
 });
 
-test("resumo acompanha resposta real e exclusão de horas sem duplicar histórico", async (t) => {
+test("consulta interna preserva o resumo histórico e respostas antigas ficam bloqueadas", async (t) => {
   const f = fixture(t, { employeeProfile: [employee("agent", { supervisorId: "new-owner" }), employee(summaryRoster[0].id, { roleTitle: "Supervisor" })],
     workHourRecord: [{ id: "hours", employeeId: "agent", date, actualHours: 6.5 }],
     workHourAdherenceJustification: [adherence("first", "agent", { supervisorId: summaryRoster[0].id }),
@@ -788,11 +789,11 @@ test("resumo acompanha resposta real e exclusão de horas sem duplicar históric
     assert.ok("data" in result && result.data); return result.data; };
   assert.equal((await read()).total, 2);
   assert.equal((await read()).days[0].supervisors[0].id, summaryRoster[0].id);
-  const answered = await answerWorkHourAdherenceJustification(actor, { id: "first", justification: "Ajuste documentado de teste" });
-  assert.ok("data" in answered);
-  const afterAnswer = clone(f.state);
-  assert.equal((await read()).total, 1);
-  assert.deepEqual(f.state, afterAnswer);
+  const before = clone(f.state);
+  const response = await answerWorkHourAdherenceJustification(actor, { id: "first", justification: "Ajuste documentado de teste" });
+  assert.equal("error" in response && response.error, WORK_HOUR_JUSTIFICATIONS_DISABLED_MESSAGE);
+  assert.equal((await read()).total, 2);
+  assert.deepEqual(f.state, before);
   f.state.workHourRecord.splice(0);
   assert.equal((await read()).total, 0);
 });
@@ -920,7 +921,7 @@ test("range preserva dia em Nesting e processa somente o dia em produção do me
   assert.equal(result.data?.imported, 1, result.error);
   assert.deepEqual(f.state.schedule.map((r) => r.status), ["NESTING", "PRESENTE"]);
   assert.deepEqual(f.state.workHourRecord.map((r) => [r.date.toISOString().slice(0, 10), r.effectiveHours]), [[next, 6.5]]);
-  assert.deepEqual(f.state.workHourAdherenceJustification.map((r) => r.date.toISOString().slice(0, 10)), [next]);
+  assert.equal(f.state.workHourAdherenceJustification.length, 0);
 });
 
 test("Onboarding ativo em produção importa 8h fixas, inclusive no cadastro de skills múltiplas, sem duplicar", async (t) => {
@@ -953,7 +954,7 @@ test("Onboarding sem captura ou com captura curta continua exigindo revisão ant
   assert.equal(f.state.workHourRecord[0].effectiveHours, 8);
 });
 
-test("horas manuais abaixo de 7:30 geram justificativa e aviso, sem bônus, duplicação ou mudança de slot", async (t) => {
+test("horas manuais abaixo de 7:30 são salvas sem bônus, justificativa, aviso ou mudança de slot", async (t) => {
   const f = fixture(t, { employeeProfile: [employee("agent", { supervisorId: "sup" }), employee("sup", { roleTitle: "Supervisor", userId: "sup-user" })], schedule: [slot()] });
   const input = { employeeId: "agent", date: day, actualHours: "6:30" };
   const result: any = await upsertManualWorkHourRecord(actor, input);
@@ -961,59 +962,39 @@ test("horas manuais abaixo de 7:30 geram justificativa e aviso, sem bônus, dupl
   assert.equal(f.state.workHourRecord[0].effectiveHours, 6.5);
   assert.equal(f.state.schedule[0].status, "ESCALADO");
   assert.equal(f.state.attendanceRecord.length, 0);
-  const pending = f.state.workHourAdherenceJustification[0];
-  assert.equal(pending.date.toISOString().slice(0, 10), day);
-  assert.equal(pending.sourceDurationMs, 6.5 * hour);
-  assert.equal(pending.status, "PENDING");
-  assert.equal(f.state.notification.length, 1);
-  assert.match(f.state.notification[0].body, /lançamento manual/);
-  const listed: any = await listWorkHourAdherenceJustifications(actor, { startDate: day, endDate: day });
-  assert.equal(listed.data[0].durationSource, "Horas manuais");
-  const exported: any = await exportWorkHourAdherenceJustifications(actor, { startDate: day, endDate: day });
-  assert.equal(exported.rows[0][12], "Horas manuais");
   await upsertManualWorkHourRecord(actor, input);
-  assert.equal(f.state.workHourAdherenceJustification.length, 1);
-  assert.equal(f.state.notification.length, 1);
-  await answerWorkHourAdherenceJustification(actor, { id: pending.id, justification: "Motivo válido" });
-  await upsertManualWorkHourRecord(actor, input);
-  assert.equal(f.state.workHourAdherenceJustification[0].status, "JUSTIFIED");
-  assert.equal(f.state.workHourAdherenceJustification[0].justification, "Motivo válido");
-  assert.equal(f.state.notification.length, 1);
   const changed: any = await upsertManualWorkHourRecord(actor, { ...input, actualHours: "6:00" });
   assert.equal(changed.success, true, changed.error);
-  assert.equal(f.state.workHourAdherenceJustification[0].status, "PENDING");
-  assert.equal(f.state.workHourAdherenceJustification[0].justification, null);
-  assert.equal(f.state.notification.length, 2);
+  assert.deepEqual(f.state.workHourRecord.map((row) => row.effectiveHours), [6]);
+  assert.equal(f.state.workHourAdherenceJustification.length, 0);
+  assert.equal(f.state.notification.length, 0);
 });
 
-test("correção manual para 7:30 encerra a pendência e o aviso; reduzir novamente reabre só o mesmo dia", async (t) => {
-  const f = fixture(t, { employeeProfile: [employee("agent", { supervisorId: "sup" }), employee("sup", { roleTitle: "Supervisor", userId: "sup-user" })], schedule: [slot()] });
+test("correções manuais preservam as justificativas históricas ao cruzar 7:30", async (t) => {
+  const historical = [
+    adherence("legacy", "agent", { status: "JUSTIFIED", justification: "Justificativa anterior" }),
+    adherence("other-day", "agent", { date: new Date("2026-09-02T00:00:00Z") })
+  ];
+  const f = fixture(t, { employeeProfile: [employee()], schedule: [slot()], workHourAdherenceJustification: historical });
   const input = { employeeId: "agent", date: day, actualHours: "7:24" };
-  await upsertManualWorkHourRecord(actor, input);
-  const id = f.state.workHourAdherenceJustification[0].id;
-  await answerWorkHourAdherenceJustification(actor, { id, justification: "Justificativa anterior" });
-  f.state.workHourAdherenceJustification.push(adherence("other-day", "agent", { date: new Date("2026-09-02T00:00:00Z") }));
   const result: any = await upsertManualWorkHourRecord(actor, { ...input, actualHours: "7:30" });
   assert.equal(result.success, true, result.error);
-  assert.equal(f.state.workHourAdherenceJustification[0].status, "CANCELLED");
-  assert.equal(f.state.workHourAdherenceJustification[1].status, "PENDING");
-  assert.ok(f.state.notification.every((n) => n.isRead));
-  assert.ok(f.state.auditLog.some((a) => a.entityId === id && a.previousValue?.justification === "Justificativa anterior"));
-  const reopened: any = await upsertManualWorkHourRecord(actor, input);
-  assert.equal(reopened.success, true, reopened.error);
-  assert.equal(f.state.workHourAdherenceJustification[0].status, "PENDING");
-  assert.equal(f.state.workHourAdherenceJustification[0].justification, null);
+  const corrected: any = await upsertManualWorkHourRecord(actor, input);
+  assert.equal(corrected.success, true, corrected.error);
+  assert.equal(f.state.workHourRecord[0].effectiveHours, 7.4);
+  assert.deepEqual(f.state.workHourAdherenceJustification, historical);
+  assert.equal(f.state.notification.length, 0);
 });
 
-test("horas manuais respeitam limite exato e não aplicam regra de 8h da skill Onboarding", async (t) => {
+test("horas manuais mantêm os valores informados para a skill Onboarding", async (t) => {
   const ids = ["zero", "low", "threshold", "above"];
   const f = fixture(t, { employeeProfile: ids.map((id) => employee(id, { skill: "Onboarding" })), schedule: ids.map((id) => slot(id)) });
   for (const [employeeId, actualHours] of [["zero", "0:00"], ["low", "7:29"], ["threshold", "7:30"], ["above", "8:00"]]) {
     const result: any = await upsertManualWorkHourRecord(actor, { employeeId, date: day, actualHours });
     assert.equal(result.success, true, result.error);
   }
-  assert.deepEqual(f.state.workHourAdherenceJustification.map((r) => r.employeeId), ["zero", "low"]);
-  assert.equal(f.state.workHourRecord.find((r) => r.employeeId === "low")!.effectiveHours, 7.48);
+  assert.equal(f.state.workHourAdherenceJustification.length, 0);
+  assert.deepEqual(f.state.workHourRecord.map((row) => row.effectiveHours), [0, 7.48, 7.5, 8]);
 });
 
 test("lançamento manual em Nesting/Treinamento permanece bloqueado, inclusive se slot mudar durante salvamento", async (t) => {
@@ -1045,20 +1026,18 @@ test("manual não gera aderência para Staff, TI, inativos ou pré-Go-Live", asy
   assert.equal(f.state.notification.length, 0);
 });
 
-test("falha ao criar justificativa reverte também o lançamento manual de horas", async (t) => {
+test("lançamento manual de horas dispensa a consulta de justificativas", async (t) => {
   const f = fixture(t, { employeeProfile: [employee()], schedule: [slot()] });
-  const before = clone(f.state);
-  t.mock.method(prisma.workHourAdherenceJustification, "upsert", async () => { throw new Error("Simulated adherence failure"); });
-  assert.ok("error" in await upsertManualWorkHourRecord(actor, { employeeId: "agent", date: day, actualHours: "6:00" }));
-  assert.deepEqual(f.state, before);
+  const result = await upsertManualWorkHourRecord(actor, { employeeId: "agent", date: day, actualHours: "6:00" });
+  assert.ok("success" in result && result.success);
+  assert.ok(f.calls.every((call) => call.model !== "workHourAdherenceJustification"));
 });
 
-test("sobrescrita manual da captura exige confirmação e substitui a duração usada na justificativa", async (t) => {
-  const f = fixture(t, { employeeProfile: [employee()], schedule: [slot()] });
+test("sobrescrita manual da captura exige confirmação e preserva a justificativa histórica", async (t) => {
+  const historical = adherence("legacy", "agent", { status: "JUSTIFIED", justification: "Motivo da captura" });
+  const f = fixture(t, { employeeProfile: [employee()], schedule: [slot()], workHourAdherenceJustification: [historical] });
   f.capture("agent", 6);
   await commitCaptureWorkHoursImport(actor, { shiftDate: day });
-  const id = f.state.workHourAdherenceJustification[0].id;
-  await answerWorkHourAdherenceJustification(actor, { id, justification: "Motivo da captura" });
   const input = { employeeId: "agent", date: day, actualHours: "5:30" };
   const before = clone(f.state);
   const refused: any = await upsertManualWorkHourRecord(actor, input);
@@ -1066,10 +1045,9 @@ test("sobrescrita manual da captura exige confirmação e substitui a duração 
   assert.deepEqual(f.state, before);
   const result: any = await upsertManualWorkHourRecord(actor, { ...input, confirmOverwrite: true });
   assert.equal(result.success, true, result.error);
-  assert.equal(f.state.workHourAdherenceJustification[0].sourceDurationMs, 5.5 * hour);
-  assert.equal(f.state.workHourAdherenceJustification[0].status, "PENDING");
-  assert.equal(f.state.workHourAdherenceJustification[0].justification, null);
+  assert.deepEqual(f.state.workHourAdherenceJustification, [historical]);
   assert.equal(f.state.workHourRecord.length, 1);
+  assert.equal(f.state.workHourRecord[0].actualHours, 5.5);
 });
 
 test("período válido é obrigatório antes de consultar agentes, horas ou captura", async (t) => {
@@ -1247,10 +1225,10 @@ test("turno noturno 23–08 é salvo pelo Shift Date, não pelo dia da saída; r
   assert.equal(second.data.unchanged, 1);
   assert.equal(f.state.workHourRecord.length, 1);
   assert.equal(f.state.workHourRecord[0].effectiveHours, 7);
-  assert.equal(f.state.workHourAdherenceJustification.length, 1);
+  assert.equal(f.state.workHourAdherenceJustification.length, 0);
   assert.equal(f.state.scheduleChangeHistory.length, 1);
 });
-test("presença manual aplica regra e aderência; escolha não altera nada antes do lote", async (t) => {
+test("presença manual aplica a regra de horas sem pedir justificativa", async (t) => {
   const f = fixture(t, { employeeProfile: [employee()], schedule: [slot()], workHourCaptureDivergence: [divergence()] });
   const choice = f.decision("div-agent", "CONFIRM_PRESENCE");
   assert.equal(f.state.workHourRecord.length, 0);
@@ -1258,7 +1236,7 @@ test("presença manual aplica regra e aderência; escolha não altera nada antes
   assert.equal(result.data.resolved, 1);
   assert.equal(f.state.schedule[0].status, "PRESENTE");
   assert.equal(f.state.workHourRecord[0].effectiveHours, 1.5);
-  assert.equal(f.state.workHourAdherenceJustification.length, 1);
+  assert.equal(f.state.workHourAdherenceJustification.length, 0);
   const duplicate = await applyCaptureWorkHourDivergenceDecisions(actor, { shiftDate: day, decisions: [choice], confirmed: true });
   assert.ok("error" in duplicate);
   assert.equal(f.state.workHourRecord.length, 1);
@@ -1312,12 +1290,12 @@ test("lote rejeitado integralmente quando uma linha está desatualizada ou inele
   assert.ok("error" in await applyCaptureWorkHourDivergenceDecisions(actor, { shiftDate: day, decisions: [f.decision("div-a", "CONFIRM_PRESENCE"), f.decision("div-b", "CONFIRM_ABSENCE")], confirmed: true }));
   assert.equal(f.state.workHourRecord.length, 0);
 });
-test("presença explícita sem captura aplica fórmula sobre zero e exige aderência", async (t) => {
+test("presença explícita sem captura aplica a fórmula sobre zero sem exigir aderência", async (t) => {
   const f = fixture(t, { employeeProfile: [employee()], schedule: [slot()], workHourCaptureDivergence: [divergence("agent", 0, { sourceDurationMs: null })] });
   const result: any = await applyCaptureWorkHourDivergenceDecisions(actor, { shiftDate: day, decisions: [f.decision("div-agent", "CONFIRM_PRESENCE")], confirmed: true });
   assert.equal(result.data.resolved, 1);
   assert.equal(f.state.workHourRecord[0].effectiveHours, 0.5);
-  assert.equal(f.state.workHourAdherenceJustification[0].sourceDurationMs, 0);
+  assert.equal(f.state.workHourAdherenceJustification.length, 0);
   assert.equal(f.state.schedule[0].status, "PRESENTE");
 });
 
@@ -1338,7 +1316,7 @@ test("reprocessamento CEC reutiliza captura bruta, preserva perfis especiais/sta
   assert.equal(result.pendingOvertime, 1); assert.equal(result.divergencesUpdated, 1);
   assert.deepEqual(f.state.workHourRecord.map(r => [r.actualHours, r.effectiveHours]), [[6.5,6.5],[8,8],[8.5,8],[8,8],[8,8],[8,8]]);
   assert.equal(f.state.workHourOvertimeReview[0].excessHours, 0.5);
-  assert.equal(f.state.workHourAdherenceJustification[0].sourceDurationMs, 6 * hour);
+  assert.equal(f.state.workHourAdherenceJustification.length, 0);
   assert.equal(f.state.workHourCaptureDivergence[0].proposedHours, 6.5);
   assert.equal(f.state.workHourCaptureDivergence[0].status, "PENDING");
   assert.deepEqual(f.state.schedule, schedules);
@@ -1373,19 +1351,16 @@ for (const operationalDay of ["2026-10-06", "2026-10-07"]) {
 }
 
 for (const role of ["GESTOR", "COORDENADOR", "GERENTE", "COORDINATOR", "MANAGER"]) {
-  test(`${role} justifica horas de outra equipe e registra o usuário do banco na auditoria`, async (t) => {
+  test(`${role} não consegue enviar uma justificativa de aderência pela tela antiga`, async (t) => {
     const f = fixture(t, { employeeProfile: [employee("agent", { supervisorId: "other-supervisor" })], schedule: [slot()],
       workHourRecord: [{ id: "hours", employeeId: "agent", date, actualHours: 6.5 }],
       workHourAdherenceJustification: [adherence("pending", "agent", { supervisorId: "other-supervisor" })] });
     Object.assign(f.state.user[0], { role: { name: role }, employeeProfile: null });
-    const result = await answerWorkHourAdherenceJustification({ ...actor, role: "COLABORADOR" }, { id: "pending", justification: "Interrupção de conexão confirmada" });
-    assert.ok("data" in result, JSON.stringify(result));
-    assert.equal(f.state.workHourAdherenceJustification[0].status, "JUSTIFIED");
-    assert.equal(f.state.workHourAdherenceJustification[0].supervisorId, "other-supervisor");
-    assert.equal(f.state.workHourAdherenceJustification[0].answeredById, "wfm");
-    assert.equal(f.state.auditLog.length, 1);
-    assert.equal(f.state.auditLog[0].actorId, "wfm");
-    assert.equal(f.state.workHourRecord[0].actualHours, 6.5);
+    const before = clone(f.state);
+    const result = await answerWorkHourAdherenceJustification({ ...actor, role: "GESTOR" }, { id: "pending", justification: "Interrupção de conexão confirmada" });
+    assert.equal("error" in result && result.error, WORK_HOUR_JUSTIFICATIONS_DISABLED_MESSAGE);
+    assert.deepEqual(f.state, before);
+    assert.deepEqual(f.calls, []);
   });
   for (const action of ["approve", "reject"] as const) {
     test(`${role} pode ${action} excedente de outra equipe com versão e auditoria originais`, async (t) => {

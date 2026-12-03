@@ -28,13 +28,13 @@ beforeEach((t) => {
 
 const user = (role: string) => ({ role, status: "ACTIVE" });
 for (const role of ["ADMIN", "WFM", "SUPERVISOR", "GESTOR", "COORDENADOR", "GERENTE", "COORDINATOR", "MANAGER"]) {
-  test(`${role}: menu and every own API path accessible; can read and answer hour pending items`, () => {
+  test(`${role}: menu and own API paths remain accessible for absences and overtime`, () => {
     assert.equal(canAccessMeuEspaco(user(role)), true);
     assert.equal(canRespondMeuEspaco(user(role)), true);
-    assert.equal(canRespondMeuEspaco(user(role), "hours"), true);
     assert.equal(canRespondMeuEspaco(user(role), "overtime"), true);
     assert.equal(canRespondMeuEspaco(user(role), "absence"), true);
-    assert.equal(canAccessPathForRole("/api/meu-espaco/pendencias/hours/id", user(role)), true);
+    assert.equal(canAccessPathForRole("/api/meu-espaco/pendencias/absence/id", user(role)), true);
+    assert.equal(canAccessPathForRole("/api/meu-espaco/pendencias/overtime/id", user(role)), true);
     assert.equal(getNavSections(user(role)).find((section) => section.label === "Rotina")?.items.some((item) => item.href === "/meu-espaco"), true);
   });
 }
@@ -96,7 +96,11 @@ function scope(patch: Partial<MeuEspacoScope> = {}): MeuEspacoScope {
 test("database role is authoritative over actor/JWT and scope is applied before employee reads", async (t) => {
   t.mock.method(prisma.user, "findUnique", async () => ({ id: "u", email: "test@example.test", status: "ACTIVE", deletedAt: null, role: { name: "SUPERVISOR" }, employeeProfile: { id: "sup", deletedAt: null } }));
   let reads = 0;
-  t.mock.method(prisma.employeeProfile, "findMany", async (args: any) => { reads++; assert.ok(JSON.stringify(args.where).includes('"supervisorId":"sup"')); return [employee("sup", "manager", { roleTitle: "Supervisor" }), employee()]; });
+  t.mock.method(prisma.employeeProfile, "findMany", async (args: any) => {
+    reads++;
+    assert.deepEqual(args.where.OR, [{ supervisorId: "sup" }, { id: "sup" }, { overtimeReviews: { some: { supervisorId: "sup" } } }]);
+    return [employee("sup", "manager", { roleTitle: "Supervisor" }), employee()];
+  });
   const actor = { email: "test@example.test", name: "Test", role: "ADMIN" as const };
   await assert.rejects(() => getMeuEspacoScope(actor, "other")); assert.equal(reads, 0);
   const result = await getMeuEspacoScope(actor); assert.equal(result.role, "SUPERVISOR"); assert.deepEqual(result.employeeIds, ["agent"]);
@@ -109,30 +113,29 @@ test("consolidation includes only active supervisors; direct inactive ids cannot
   await assert.rejects(() => getMeuEspacoScope(actor, "inactive"), /Supervisor ativo/);
   await assert.rejects(() => getMeuEspacoScope(actor, "archived-owner"), /Supervisor ativo/);
 });
-test("pending SQL keeps original hour owner and excludes canceled, deleted, protected and pre-Go-Live data", async (t) => {
+test("pending SQL reads ABS and original-owner overtime without joining old hours justifications", async (t) => {
   t.mock.method(prisma.attendanceRecord, "groupBy", async () => [{ absenceReason: "Não informado" }, { absenceReason: "garbage" }]);
   const data = await spacePendingSource(scope({ profiles: [employee(), employee("transferred", "other"), employee("training", "sup", { operationalStatus: "Em treinamento" })] }));
-  assert.match(data.text, /j\."supervisorId"=\$/);
-  assert.match(data.text, /EXISTS \(SELECT 1 FROM "WorkHourRecord"/);
-  assert.match(data.text, /w\."actualHours">=0 AND w\."actualHours"<7\.5/);
-  assert.match(data.text, /j\.date >= e\."goLiveDate"/);
+  assert.match(data.text, /r\."supervisorId"=\$/);
+  assert.match(data.text, /FROM "WorkHourOvertimeReview"/);
+  assert.doesNotMatch(data.text, /WorkHourAdherenceJustification|\b'hours'::text/);
   assert.match(data.text, /s\."deletedAt" IS NULL/);
   assert.match(data.text, /'FALTA_JUSTIFICADA', 'FALTA_INJUSTIFICADA'/);
-  assert.ok(data.values.includes("transferred")); assert.ok(!data.values.includes("training"));
+  assert.ok(!data.values.includes("transferred")); assert.ok(!data.values.includes("training"));
   assert.ok(data.values.includes("Não informado")); assert.ok(!data.values.includes("garbage"));
 });
 test("50-item keyset pagination has no offset and id-scoped histories fail closed", async (t) => {
   t.mock.method(prisma.attendanceRecord, "groupBy", async () => []);
   t.mock.method(prisma, "$queryRaw", async (sql: any) => {
     assert.ok(!sql.text.includes("OFFSET"));
-    return sql.text.includes("LIMIT 51") ? Array.from({ length: 51 }, (_, index) => ({ id: String(index), kind: "hours", date: new Date("2026-08-01"), answeredAt: null })) : [];
+    return sql.text.includes("LIMIT 51") ? Array.from({ length: 51 }, (_, index) => ({ id: String(index), kind: "absence", date: new Date("2026-08-01"), answeredAt: null })) : [];
   });
   const result = await listSpacePending(scope(), new URLSearchParams());
   assert.equal(result.data.length, 50); assert.equal(result.hasMore, true); assert.ok(result.nextCursor);
-  await assert.rejects(() => getSpacePendingItem(scope(), "hours", "outside"));
+  await assert.rejects(() => getSpacePendingItem(scope(), "overtime", "outside"));
 });
 test("a read-only scope cannot mutate even when an item id and fabricated reply are supplied", async () => {
-  await assert.rejects(() => respondSpacePending(scope({ role: "GESTOR", canRespond: false }), "hours", "id", { justification: "texto" }), /somente à consulta/);
+  await assert.rejects(() => respondSpacePending(scope({ role: "GESTOR", canRespond: false }), "overtime", "id", { action: "approve", version: 1, justification: "texto" }), /somente à consulta/);
 });
 test("summary aggregates without a metric-month cutoff on open items, using local answer days", async (t) => {
   t.mock.method(prisma.employeeProfile, "findMany", async () => []);
@@ -140,6 +143,7 @@ test("summary aggregates without a metric-month cutoff on open items, using loca
   t.mock.method(prisma, "$queryRaw", async (sql: any) => {
     assert.match(sql.text, /AT TIME ZONE 'America\/Sao_Paulo'/);
     assert.match(sql.text, /COUNT\(\*\) FILTER/);
+    assert.match(sql.text, /COUNT\(\*\) FILTER \(WHERE pending AND kind='overtime'\)::integer AS hours/);
     return [{ supervisorId: "sup", supervisor: "Supervisor", absences: 2, hours: 3, answered: 4, oldest: "2026-07-01" }];
   });
   const result = await getSpaceSummary(scope(), new URLSearchParams("startDate=2026-09-01&endDate=2026-09-06"));
@@ -269,10 +273,10 @@ test("consolidado mensal separa excedente em validação do realizado e da proje
   assert.equal(result.data[0].differenceMinutes, 0);
 });
 
-test("feed de horas inclui excedentes e mantém o responsável original; sem supervisor é visível à gestão", async (t) => {
+test("filtro legado de horas retorna só excedentes e mantém o responsável original", async (t) => {
   t.mock.method(prisma.attendanceRecord, "groupBy", async () => []);
   t.mock.method(prisma, "$queryRaw", async (sql: any) => {
-    assert.match(sql.text, /kind IN \('hours', 'overtime'\)/); assert.match(sql.text, /r\."supervisorId"=\$/);
+    assert.match(sql.text, /AND kind='overtime'/); assert.match(sql.text, /r\."supervisorId"=\$/);
     return [{ id: "review", kind: "overtime", date: new Date("2026-09-01"), answeredAt: null, pending: true, version: 1 }];
   });
   const result = await listSpacePending(scope(), new URLSearchParams("kind=hours"));
@@ -392,24 +396,9 @@ test("monthly API uses one São Paulo clock and reconciles its row with the aggr
   assert.equal(result.summary.realizedHours, 2); assert.equal(result.summary.inProgressHours, 6); assert.equal(result.summary.projectedHours, 16);
 });
 
-test("answering transferred hours writes the original record and exactly one original audit; retry cannot duplicate", async (t) => {
-  const date = new Date("2026-09-01"), audits: any[] = [];
-  const record: any = { id: "hour", employeeId: "agent", supervisorId: "sup", date, status: "PENDING", justification: null,
-    employee: employee("agent", "new-supervisor"), schedule: { status: "PRESENTE" }, answeredAt: null };
-  t.mock.method(prisma.user, "findFirst", async () => ({ id: "u", name: "Test", status: "ACTIVE", role: { name: "SUPERVISOR" }, employeeProfile: { id: "sup" } }));
-  t.mock.method(prisma.attendanceRecord, "groupBy", async () => []);
-  t.mock.method(prisma, "$queryRaw", async () => [{ ...record, kind: "hours", pending: record.status === "PENDING" }]);
-  t.mock.method(prisma.workHourAdherenceJustification, "findUnique", async () => record);
-  t.mock.method(prisma.workHourAdherenceJustification, "update", async ({ data }: any) => Object.assign(record, data));
-  t.mock.method(prisma.workHourRecord, "findUnique", async () => ({ id: "original-hours", actualHours: 6.5 }));
-  t.mock.method(prisma.notification, "updateMany", async () => ({ count: 1 }));
-  t.mock.method(prisma.auditLog, "create", async ({ data }: any) => { audits.push(data); return data; });
-  t.mock.method(prisma, "$transaction", (async (fn: any) => fn(prisma)) as any);
-  const result = await respondSpacePending(scope({ employees: [], employeeIds: [], profiles: [record.employee] }), "hours", "hour", { justification: "Ocorrência resolvida" });
-  assert.equal(result.data.pending, false); assert.equal(record.justification, "Ocorrência resolvida");
-  assert.equal(record.supervisorId, "sup"); assert.equal(audits.length, 1); assert.equal(audits[0].entity, "WorkHourAdherenceJustification");
-  await assert.rejects(() => respondSpacePending(scope(), "hours", "hour", { justification: "Repetida" }), /já foi respondida/);
-  assert.equal(audits.length, 1);
+test("links antigos de justificativa de horas retornam 410 antes de ler ou alterar registros", async () => {
+  await assert.rejects(() => getSpacePendingItem(scope(), "hours", "hour"), { status: 410 });
+  await assert.rejects(() => respondSpacePending(scope(), "hours", "hour", { justification: "Resposta de tela antiga" }), { status: 410 });
 });
 
 for (const role of ["SUPERVISOR", "GESTOR"] as const) {
@@ -443,12 +432,12 @@ for (const role of ["SUPERVISOR", "GESTOR"] as const) {
   });
 }
 
-test("gestor recebe ação para faltas, horas e excedentes no Meu Espaço", async (t) => {
+test("gestor pode justificar faltas e decidir excedentes no Meu Espaço", async (t) => {
   t.mock.method(prisma.attendanceRecord, "groupBy", async () => []);
-  t.mock.method(prisma, "$queryRaw", async () => ["absence", "hours", "overtime"].map((kind) => ({ id: kind, kind, date: new Date("2026-09-01"), answeredAt: null, pending: true })));
+  t.mock.method(prisma, "$queryRaw", async () => ["absence", "overtime"].map((kind) => ({ id: kind, kind, date: new Date("2026-09-01"), answeredAt: null, pending: true })));
   const manager = scope({ role: "GESTOR", broad: true, supervisorId: null });
   const result = await listSpacePending(manager, new URLSearchParams());
-  assert.deepEqual(result.data.map((item) => [item.kind, item.canRespond]), [["absence", true], ["hours", true], ["overtime", true]]);
+  assert.deepEqual(result.data.map((item) => [item.kind, item.canRespond]), [["absence", true], ["overtime", true]]);
   await assert.rejects(() => respondSpacePending({ ...manager, canRespond: false }, "absence", "absence", { justification: "texto" }), (error: any) => error.status === 403);
 });
 

@@ -11,13 +11,39 @@ import { decodeSpaceCursor, encodeSpaceCursor, pendingFingerprint, spaceDate, sp
 import type { MeuEspacoScope } from "@/lib/meu-espaco-scope";
 import type { ManagementCounts, SpacePending, SpaceSummary } from "@/lib/meu-espaco-contract";
 import { getSpaceCoverage } from "@/lib/meu-espaco-coverage-service";
+import { WORK_HOUR_JUSTIFICATIONS_DISABLED_MESSAGE, WORK_HOUR_JUSTIFICATIONS_ENABLED } from "@/lib/work-hour-justifications-feature";
 import { reviewWorkHourOvertime } from "@/lib/work-hours-overtime-service";
 
 const absenceStatuses: ScheduleStatus[] = ["FALTA", "FALTA_JUSTIFICADA", "FALTA_INJUSTIFICADA", "ERRO_ESCALA"];
 const protectedStatuses = Object.values(ScheduleStatus).filter(isProtectedCaptureScheduleStatus);
 const inIds = (column: Prisma.Sql, ids: string[]) => ids.length ? Prisma.sql`${column} IN (${Prisma.join(ids)})` : Prisma.sql`FALSE`;
+const hoursKind = WORK_HOUR_JUSTIFICATIONS_ENABLED ? Prisma.sql`kind IN ('hours', 'overtime')` : Prisma.sql`kind='overtime'`;
 type DbPending = Omit<SpacePending, "date" | "answeredAt"> & { date: Date; answeredAt: Date | null };
 const serialize = (row: DbPending, scope: MeuEspacoScope): SpacePending => ({ ...row, canRespond: scope.canRespond && canRespondMeuEspaco({ role: scope.role, status: scope.user.status }, row.kind), date: row.date.toISOString().slice(0, 10), answeredAt: row.answeredAt?.toISOString() ?? null });
+
+function hoursJustificationItems(scope: MeuEspacoScope, dateKey: string) {
+  if (!WORK_HOUR_JUSTIFICATIONS_ENABLED) return Prisma.empty;
+  const eligibleIds = scope.profiles.filter((employee) => isCurrentSpacePartner(employee) && isCaptureImportEligible(employee, dateKey)).map((employee) => employee.id);
+  return Prisma.sql`UNION ALL
+    SELECT j.id, 'hours'::text, j.date, e.id, e."fullName", e."wbLogin", j.lob, j."supervisorId", COALESCE(sup."fullName", 'Sem supervisor'),
+      j.status='PENDING', j.status, j.classification, ''::text, COALESCE(j.justification, ''), ''::text, j."answeredAt", COALESCE(u.name, ''),
+      COALESCE(j."plannedStart", ''), COALESCE(j."plannedEnd", ''), j."sourceDurationMs"::double precision / 60000,
+      NULL::integer, NULL::double precision, NULL::double precision, NULL::double precision, NULL::text, NULL::boolean
+    FROM "WorkHourAdherenceJustification" j JOIN "EmployeeProfile" e ON e.id=j."employeeId"
+    LEFT JOIN "Schedule" s ON s.id=j."scheduleId" LEFT JOIN "EmployeeProfile" sup ON sup.id=j."supervisorId"
+    LEFT JOIN "User" u ON u.id=j."answeredById"
+    WHERE j.status IN ('PENDING', 'JUSTIFIED') AND ${inIds(Prisma.sql`j."supervisorId"`, scope.activeSupervisorIds)} AND ${inIds(Prisma.sql`e.id`, eligibleIds)}
+      AND j.date >= e."goLiveDate"::date AND j.date <= ${spaceDate(dateKey)}
+      AND (s.id IS NULL OR (s."deletedAt" IS NULL AND s.status::text NOT IN (${Prisma.join(protectedStatuses)})))
+      AND EXISTS (SELECT 1 FROM "WorkHourRecord" w WHERE w."employeeId"=j."employeeId" AND w.date=j.date AND w."actualHours">=0 AND w."actualHours"<7.5)
+      ${scope.supervisorId ? Prisma.sql`AND j."supervisorId"=${scope.supervisorId}` : Prisma.empty}`;
+}
+
+function assertPendingKindAvailable(kind: string) {
+  if (kind === "hours" && !WORK_HOUR_JUSTIFICATIONS_ENABLED) {
+    throw new MeuEspacoError(WORK_HOUR_JUSTIFICATIONS_DISABLED_MESSAGE, 410);
+  }
+}
 
 // One CTE supplies counts, the cursor feed and the item authorization check.
 // Reasons are normalized by the same existing input function, including legacy aliases.
@@ -27,7 +53,8 @@ export async function spacePendingSource(scope: MeuEspacoScope) {
   }) : [];
   const validReasons = reasonRows.flatMap((row) => row.absenceReason && normalizeAbsenceReasonForInput(row.absenceReason) ? [row.absenceReason] : []);
   const validReasonSql = validReasons.length ? Prisma.sql`a."absenceReason" IN (${Prisma.join(validReasons)})` : Prisma.sql`FALSE`;
-  const eligibleIds = scope.profiles.filter((employee) => isCurrentSpacePartner(employee) && isCaptureImportEligible(employee, spaceToday())).map((employee) => employee.id);
+  const dateKey = spaceToday();
+  const today = spaceDate(dateKey);
   return Prisma.sql`WITH items AS (
     SELECT s.id, 'absence'::text AS kind, s.date, e.id AS "employeeId", e."fullName" AS "employeeName", e."wbLogin",
       l.name AS lob, e."supervisorId", COALESCE(sup."fullName", 'Sem supervisor') AS supervisor,
@@ -41,20 +68,8 @@ export async function spacePendingSource(scope: MeuEspacoScope) {
     LEFT JOIN LATERAL (SELECT r.* FROM "AttendanceRecord" r WHERE r."scheduleId"=s.id AND r."employeeId"=e.id ORDER BY r."updatedAt" DESC, r.id DESC LIMIT 1) a ON TRUE
     LEFT JOIN "User" u ON u.id=a."justifiedById"
     WHERE s."deletedAt" IS NULL AND e."deletedAt" IS NULL AND ${inIds(Prisma.sql`e.id`, scope.employeeIds)}
-      AND s.status::text IN (${Prisma.join(absenceStatuses)}) AND s.date <= ${spaceDate(spaceToday())}
-    UNION ALL
-    SELECT j.id, 'hours'::text, j.date, e.id, e."fullName", e."wbLogin", j.lob, j."supervisorId", COALESCE(sup."fullName", 'Sem supervisor'),
-      j.status='PENDING', j.status, j.classification, ''::text, COALESCE(j.justification, ''), ''::text, j."answeredAt", COALESCE(u.name, ''),
-      COALESCE(j."plannedStart", ''), COALESCE(j."plannedEnd", ''), j."sourceDurationMs"::double precision / 60000,
-      NULL::integer, NULL::double precision, NULL::double precision, NULL::double precision, NULL::text, NULL::boolean
-    FROM "WorkHourAdherenceJustification" j JOIN "EmployeeProfile" e ON e.id=j."employeeId"
-    LEFT JOIN "Schedule" s ON s.id=j."scheduleId" LEFT JOIN "EmployeeProfile" sup ON sup.id=j."supervisorId"
-    LEFT JOIN "User" u ON u.id=j."answeredById"
-    WHERE j.status IN ('PENDING', 'JUSTIFIED') AND ${inIds(Prisma.sql`j."supervisorId"`, scope.activeSupervisorIds)} AND ${inIds(Prisma.sql`e.id`, eligibleIds)}
-      AND j.date >= e."goLiveDate"::date AND j.date <= ${spaceDate(spaceToday())}
-      AND (s.id IS NULL OR (s."deletedAt" IS NULL AND s.status::text NOT IN (${Prisma.join(protectedStatuses)})))
-      AND EXISTS (SELECT 1 FROM "WorkHourRecord" w WHERE w."employeeId"=j."employeeId" AND w.date=j.date AND w."actualHours">=0 AND w."actualHours"<7.5)
-      ${scope.supervisorId ? Prisma.sql`AND j."supervisorId"=${scope.supervisorId}` : Prisma.empty}
+      AND s.status::text IN (${Prisma.join(absenceStatuses)}) AND s.date <= ${today}
+    ${hoursJustificationItems(scope, dateKey)}
     UNION ALL
     SELECT r.id, 'overtime'::text, r.date, e.id, e."fullName", e."wbLogin", l.name, r."supervisorId", COALESCE(sup."fullName", 'Sem supervisor'),
       r.status='PENDING', r.status::text, r."ruleLabel", ''::text, COALESCE(r."rejectionReason", ''), ''::text, r."answeredAt", COALESCE(u.name, ''),
@@ -64,7 +79,7 @@ export async function spacePendingSource(scope: MeuEspacoScope) {
     JOIN "EmployeeProfile" e ON e.id=r."employeeId" JOIN "Lob" l ON l.id=e."lobId"
     LEFT JOIN "EmployeeProfile" sup ON sup.id=r."supervisorId" LEFT JOIN "User" u ON u.id=r."answeredById"
     WHERE r.status IN ('PENDING', 'APPROVED', 'REJECTED') AND e."deletedAt" IS NULL
-      AND w.source='captura-horas' AND r.date <= ${spaceDate(spaceToday())}
+      AND w.source='captura-horas' AND r.date <= ${today}
       ${scope.supervisorId ? Prisma.sql`AND r."supervisorId"=${scope.supervisorId}` : Prisma.empty}
   )`;
 }
@@ -75,7 +90,7 @@ export async function getSpaceSummary(scope: MeuEspacoScope, query: URLSearchPar
   const counts = await prisma.$queryRaw<Array<ManagementCounts & { supervisorId: string | null; supervisor: string }>>(Prisma.sql`${source}
     SELECT "supervisorId", MAX(supervisor) AS supervisor,
       COUNT(*) FILTER (WHERE pending AND kind='absence')::integer AS absences,
-      COUNT(*) FILTER (WHERE pending AND kind IN ('hours', 'overtime'))::integer AS hours,
+      COUNT(*) FILTER (WHERE pending AND ${hoursKind})::integer AS hours,
       COUNT(*) FILTER (WHERE NOT pending AND ("answeredAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo') >= ${spaceDate(period.startDate)} AND ("answeredAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo') < ${endExclusive})::integer AS answered,
       TO_CHAR(MIN(date) FILTER (WHERE pending), 'YYYY-MM-DD') AS oldest
     FROM items GROUP BY "supervisorId"`);
@@ -114,7 +129,7 @@ export async function listSpacePending(scope: MeuEspacoScope, query: URLSearchPa
   const source = await spacePendingSource(scope);
   const rows = await prisma.$queryRaw<DbPending[]>(Prisma.sql`${source}, filtered AS (SELECT *, TO_CHAR(MIN(date) OVER (), 'YYYY-MM-DD') AS "oldestDate" FROM items
     WHERE pending=${filters.state === "pending"} AND date >= ${spaceDate(filters.startDate)} AND date <= ${spaceDate(filters.endDate)}
-      ${filters.kind === "all" ? Prisma.empty : filters.kind === "hours" ? Prisma.sql`AND kind IN ('hours', 'overtime')` : Prisma.sql`AND kind=${filters.kind}`}
+      ${filters.kind === "all" ? Prisma.empty : filters.kind === "hours" ? Prisma.sql`AND ${hoursKind}` : Prisma.sql`AND kind=${filters.kind}`}
       ${filters.lob ? Prisma.sql`AND lob=${filters.lob}` : Prisma.empty}
       ${filters.search ? Prisma.sql`AND (POSITION(LOWER(${filters.search}) IN LOWER("employeeName"))>0 OR POSITION(LOWER(${filters.search}) IN LOWER("wbLogin"))>0)` : Prisma.empty}
     ) SELECT * FROM filtered WHERE TRUE
@@ -125,6 +140,7 @@ export async function listSpacePending(scope: MeuEspacoScope, query: URLSearchPa
 }
 
 export async function getSpacePendingItem(scope: MeuEspacoScope, kind: string, id: string) {
+  assertPendingKindAvailable(kind);
   if (!["absence", "hours", "overtime"].includes(kind) || !id || id.length > 160) throw new MeuEspacoError("Ocorrência inválida.");
   const source = await spacePendingSource(scope);
   const rows = await prisma.$queryRaw<DbPending[]>(Prisma.sql`${source} SELECT * FROM items WHERE kind=${kind} AND id=${id} LIMIT 1`);
@@ -147,6 +163,7 @@ export async function getSpacePendingHistory(scope: MeuEspacoScope, kind: string
 }
 
 export async function respondSpacePending(scope: MeuEspacoScope, kind: string, id: string, input: { notifiedWithin48h?: boolean | null; justification?: string; reason?: string; reasonCategory?: string; evidenceUrl?: string; action?: "approve" | "reject"; version?: number; rejectionReason?: string }) {
+  assertPendingKindAvailable(kind);
   if (!scope.canRespond || !canRespondMeuEspaco({ role: scope.role, status: scope.user.status }, kind)) throw new MeuEspacoError("Seu perfil tem acesso somente à consulta neste espaço.", 403);
   if (kind === "overtime") {
     if (!input.action || input.version == null) throw new MeuEspacoError("Informe a decisão e a versão da revisão.");

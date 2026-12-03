@@ -12,11 +12,12 @@ import { apiJson, FormInput } from "@/components/modules/shared";
 import { officialAbsenceReasons } from "@/lib/absence-reasons";
 import { createSpacePendingFeed, emptySpaceFeed, type SpacePendingPage } from "@/lib/meu-espaco-feed";
 import type { SpacePending } from "@/lib/meu-espaco-contract";
+import { WORK_HOUR_JUSTIFICATIONS_ENABLED } from "@/lib/work-hour-justifications-feature";
 import { formatMinutesToHHMM } from "@/lib/work-hours-rules";
 import { dateLabel, SpaceButtons, SpaceLoad, useSpaceRead } from "./shared";
 
 function PendingDetail({ row, supervisorId, canRespond: canRespondToSpace, onAnswered }: { row: SpacePending; supervisorId: string; canRespond: boolean; onAnswered: (row: SpacePending) => void }) {
-  const canRespond = canRespondToSpace && row.canRespond !== false;
+  const canRespond = canRespondToSpace && row.canRespond !== false && (WORK_HOUR_JUSTIFICATIONS_ENABLED || row.kind !== "hours");
   const endpoint = `/api/meu-espaco/pendencias/${row.kind}/${encodeURIComponent(row.id)}?${new URLSearchParams({ supervisorId })}`;
   const history = useSpaceRead<{ history: Array<{ id: string; date: string; actor: string; text: string }> }>(endpoint);
   const [reason, setReason] = useState("");
@@ -73,7 +74,8 @@ function PendingDetail({ row, supervisorId, canRespond: canRespondToSpace, onAns
 }
 
 export function SpacePendingTab({ supervisorId, lobs, canRespond, onAnswered, initialKind = "all", requiredCount = 0 }: { supervisorId: string; lobs: string[]; canRespond: boolean; onAnswered: () => void; initialKind?: string; requiredCount?: number }) {
-  const [filters, setFilters] = useState({ order: "asc", kind: initialKind, state: "pending", search: "", lob: "", startDate: "", endDate: "" });
+  const initialFilterKind = !WORK_HOUR_JUSTIFICATIONS_ENABLED && initialKind === "hours" ? "overtime" : initialKind;
+  const [filters, setFilters] = useState({ order: "asc", kind: initialFilterKind, state: "pending", search: "", lob: "", startDate: "", endDate: "" });
   const [search, setSearch] = useState("");
   const [opened, setOpened] = useState("");
   const [coverageOpen, setCoverageOpen] = useState(false);
@@ -84,6 +86,7 @@ export function SpacePendingTab({ supervisorId, lobs, canRespond, onAnswered, in
     return apiJson<SpacePendingPage>(`/api/meu-espaco/pendencias?${params}`, { signal });
   }, setState));
   const query = new URLSearchParams({ ...filters, kind: filters.kind === "required" ? "all" : filters.kind, search, supervisorId }).toString();
+  const rows = WORK_HOUR_JUSTIFICATIONS_ENABLED ? state.rows : state.rows.filter((row) => row.kind !== "hours");
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const valid = !filters.startDate || !filters.endDate || filters.startDate <= filters.endDate;
   useEffect(() => { const timer = setTimeout(() => setSearch(filters.search.trim()), 300); return () => clearTimeout(timer); }, [filters.search]);
@@ -95,7 +98,7 @@ export function SpacePendingTab({ supervisorId, lobs, canRespond, onAnswered, in
   function change(patch: Partial<typeof filters>) { feed.invalidate(); setFilters((value) => ({ ...value, ...patch })); }
   return <div className="space-y-4">
     <section className="card space-y-4 p-4" aria-label="Filtros de pendências">
-      <div className={styles.compactFilters}><SpaceButtons label="Tipo" value={filters.kind} onChange={(kind) => change({ kind })} options={[{ id: "all", label: "Todas" }, { id: "absence", label: "Faltas" }, { id: "hours", label: "Horas" }, { id: "overtime", label: "Excedente de horas" }, { id: "required", label: `Requerido (${requiredCount})` }]} />{filters.kind !== "required" ? <><SpaceButtons label="Situação das faltas e horas" value={filters.state} onChange={(state) => change({ state })} options={[{ id: "pending", label: "Pendentes" }, { id: "answered", label: "Respondidas" }]} /><SpaceButtons label="Ordem das pendências" value={filters.order} onChange={(order) => change({ order })} options={[{ id: "asc", label: "Mais antigas" }, { id: "desc", label: "Mais recentes" }]} /></> : null}</div>
+      <div className={styles.compactFilters}><SpaceButtons label="Tipo" value={filters.kind} onChange={(kind) => change({ kind })} options={[{ id: "all", label: "Todas" }, { id: "absence", label: "Faltas" }, ...(WORK_HOUR_JUSTIFICATIONS_ENABLED ? [{ id: "hours", label: "Horas" }] : []), { id: "overtime", label: "Excedente de horas" }, { id: "required", label: `Requerido (${requiredCount})` }]} />{filters.kind !== "required" ? <><SpaceButtons label="Situação das pendências" value={filters.state} onChange={(state) => change({ state })} options={[{ id: "pending", label: "Pendentes" }, { id: "answered", label: "Respondidas" }]} /><SpaceButtons label="Ordem das pendências" value={filters.order} onChange={(order) => change({ order })} options={[{ id: "asc", label: "Mais antigas" }, { id: "desc", label: "Mais recentes" }]} /></> : null}</div>
       {filters.kind !== "required" ? <>
       <div className="flex flex-wrap items-end gap-4"><FormInput label="Parceiro" value={filters.search} onChange={(search) => change({ search })} placeholder="Nome ou WB" /><button type="button" onClick={() => change({ kind: "all", state: "pending", order: "asc", search: "", lob: "", startDate: "", endDate: "" })} className="pb-3 text-xs font-bold text-blue-600">Limpar filtros</button></div>
       <details><summary className="cursor-pointer text-xs font-bold text-blue-600">Mais filtros · {filters.lob || "Todas as LOBs"} · {filters.startDate || filters.endDate ? `${dateLabel(filters.startDate)} a ${filters.endDate ? dateLabel(filters.endDate) : "hoje"}` : "todas as datas até hoje"}</summary><div className="mt-3 space-y-3"><SpaceButtons label="LOB das pendências" value={filters.lob} onChange={(lob) => change({ lob })} options={[{ id: "", label: "Todas as LOBs" }, ...lobs.map((lob) => ({ id: lob, label: lob }))]} /><div className="grid gap-3 sm:grid-cols-2"><FormInput label="Ocorrências desde (opcional)" type="date" value={filters.startDate} onChange={(startDate) => change({ startDate })} /><FormInput label="Ocorrências até (opcional)" type="date" value={filters.endDate} onChange={(endDate) => change({ endDate })} /></div></div></details>
@@ -108,8 +111,8 @@ export function SpacePendingTab({ supervisorId, lobs, canRespond, onAnswered, in
     {message ? <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{message}</p> : null}
     <SpaceLoad loading={state.loading || search !== filters.search.trim()} error={state.error} retry={() => void feed.retry()} />
     {valid && !state.loading && search === filters.search.trim() ? <>
-      {!state.rows.length && state.initialized && !state.error ? <div className="card p-8 text-center text-muted">Nenhuma ocorrência encontrada para estes filtros.</div> : null}
-      {state.rows.map((row) => { const key = `${row.kind}:${row.id}`; return <article key={key} className="card p-4">
+      {!rows.length && state.initialized && !state.error ? <div className="card p-8 text-center text-muted">Nenhuma ocorrência encontrada para estes filtros.</div> : null}
+      {rows.map((row) => { const key = `${row.kind}:${row.id}`; return <article key={key} className="card p-4">
         <button type="button" onClick={() => setOpened(opened === key ? "" : key)} aria-expanded={opened === key} className="flex w-full flex-wrap items-center justify-between gap-3 text-left">
           <div><p className="font-bold text-navy-950">{row.employeeName} <span className="text-xs font-medium text-muted">{row.wbLogin}</span></p><p className="mt-1 text-xs text-muted">{dateLabel(row.date)} · {row.lob} · Responsável: {row.supervisor}</p></div>
           <div className="flex flex-wrap items-center gap-3"><span className={styles.ageBadge} data-priority={spaceAgePriority(row.date, today, row.oldestDate === row.date, row.pending)} title="Prioridade visual pela antiguidade; não indica atraso de SLA">{spaceAge(row.date, today)}{row.pending && row.oldestDate === row.date ? " · Mais antiga" : ""}</span><span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold">{row.kind === "overtime" ? "Excedente de horas" : row.kind === "hours" ? "Aderência de horas" : "Falta / ocorrência"}</span><span className="text-xs text-muted">{row.kind === "overtime" ? row.pending ? "Horas em validação" : row.status === "APPROVED" ? "Aprovado" : "Recusado" : row.pending ? "Pendente" : row.status === "FALTA_INJUSTIFICADA" ? "Classificada como injustificada" : "Respondida"}</span><ChevronDown className="h-4 w-4" /></div>
@@ -118,7 +121,7 @@ export function SpacePendingTab({ supervisorId, lobs, canRespond, onAnswered, in
         {opened === key ? <PendingDetail key={key} row={row} supervisorId={supervisorId} canRespond={canRespond} onAnswered={(updated) => { feed.answer(updated); setOpened(""); setMessage(row.kind === "overtime" ? "Decisão registrada e horas contabilizadas atualizadas." : "Justificativa salva no fluxo original."); onAnswered(); }} /> : null}
       </article>; })}
       {state.hasMore ? <button type="button" onClick={() => void feed.more()} disabled={state.loadingMore || Boolean(state.error)} className="premium-control w-full p-3 text-sm font-bold disabled:opacity-50">{state.loadingMore ? "Carregando…" : "Carregar mais 50"}</button> : null}
-      {state.initialized ? <p className="text-center text-xs text-muted">{state.rows.length} ocorrências carregadas{state.hasMore ? " · Há mais resultados" : " · Fim da lista"}</p> : null}
+      {state.initialized ? <p className="text-center text-xs text-muted">{rows.length} ocorrências carregadas{state.hasMore ? " · Há mais resultados" : " · Fim da lista"}</p> : null}
     </> : null}
     </> : null}
   </div>;

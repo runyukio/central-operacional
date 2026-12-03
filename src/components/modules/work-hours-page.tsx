@@ -12,6 +12,7 @@ import { captureImportNeedsReview, processCaptureImportDays, type CaptureDayResu
 import type { CaptureRegistrationWarning } from "@/lib/work-hours-capture-review";
 import { WorkHourJustifications } from "@/components/work-hour-justifications";
 import { WorkHourJustificationSummary } from "@/components/work-hour-justification-summary";
+import { WORK_HOUR_JUSTIFICATIONS_ENABLED } from "@/lib/work-hour-justifications-feature";
 import { EmptyState, MetricPill, PageHeader, StatCard, StatusBadge } from "@/components/ui/primitives";
 import { canApproveWorkHourAdjustment, canEditWorkHours, canImportWorkHours, canJustifyWorkHourAdherence, canRequestWorkHourAdjustment, canViewWorkHours, normalizeRole } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
@@ -143,7 +144,7 @@ export function WorkHoursPage() {
   const canApprove = canApproveWorkHourAdjustment(permissionUser);
   const canDeleteWorkHours = canEditWorkHours(permissionUser);
   const canRequestAdjustment = canRequestWorkHourAdjustment(permissionUser);
-  const canViewAdherence = canJustifyWorkHourAdherence(permissionUser);
+  const canViewAdherence = WORK_HOUR_JUSTIFICATIONS_ENABLED && canJustifyWorkHourAdherence(permissionUser);
   const employeeWorkHourStatusOptions = ["Todos", "Ativos", "Desligados/Inativos"];
   const statusOptions = ["Todos", "Hora extra", "OK", "Horas pendentes", "Sem cronograma"];
   const lobOptions = ["Todos", ...(settings?.lobs.filter((lob) => lob.status !== "INACTIVE").map((lob) => lob.name) ?? Array.from(new Set(rows.map((row) => row.lob).filter(Boolean))))];
@@ -609,11 +610,11 @@ export function WorkHoursPage() {
         <MetricPill value={summary?.noScheduleRecords ?? 0} label="Sem cronograma vinculado" />
       </div>
 
-      <nav aria-label="Visão de Horas Operacionais" className="mb-5 flex flex-wrap gap-2">
+      {canViewAdherence ? <nav aria-label="Visão de Horas Operacionais" className="mb-5 flex flex-wrap gap-2">
         <button type="button" aria-pressed={activeHoursSlice === "hours"} onClick={() => setActiveHoursSlice("hours")} className={cn("inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-black transition", activeHoursSlice === "hours" ? "border-blue-600 bg-blue-600 text-white" : "border-border bg-white text-navy-950 hover:bg-blue-50")}><Clock className="h-4 w-4" />Painel de horas</button>
-        {canViewAdherence ? <button type="button" aria-pressed={activeHoursSlice === "justifications"} onClick={() => setActiveHoursSlice("justifications")} className={cn("inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-black transition", activeHoursSlice === "justifications" ? "border-blue-600 bg-blue-600 text-white" : "border-border bg-white text-navy-950 hover:bg-blue-50")}><ClipboardList className="h-4 w-4" />Justificativas</button> : null}
-        {canViewAdherence ? <button type="button" aria-pressed={activeHoursSlice === "summary"} onClick={() => setActiveHoursSlice("summary")} className={cn("inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-black transition", activeHoursSlice === "summary" ? "border-blue-600 bg-blue-600 text-white" : "border-border bg-white text-navy-950 hover:bg-blue-50")}><ClipboardList className="h-4 w-4" />Resumo de justificativas</button> : null}
-      </nav>
+        <button type="button" aria-pressed={activeHoursSlice === "justifications"} onClick={() => setActiveHoursSlice("justifications")} className={cn("inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-black transition", activeHoursSlice === "justifications" ? "border-blue-600 bg-blue-600 text-white" : "border-border bg-white text-navy-950 hover:bg-blue-50")}><ClipboardList className="h-4 w-4" />Justificativas</button>
+        <button type="button" aria-pressed={activeHoursSlice === "summary"} onClick={() => setActiveHoursSlice("summary")} className={cn("inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-black transition", activeHoursSlice === "summary" ? "border-blue-600 bg-blue-600 text-white" : "border-border bg-white text-navy-950 hover:bg-blue-50")}><ClipboardList className="h-4 w-4" />Resumo de justificativas</button>
+      </nav> : null}
 
       {activeHoursSlice === "hours" ? (
       <section className="card mb-5 p-4">
