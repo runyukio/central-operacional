@@ -116,6 +116,24 @@ test("Equipamentos e Logística desativado bloqueia a página e as APIs para tod
   }
 });
 
+test("justificativas de aderência de horas desativadas bloqueiam rotas antigas", async () => {
+  for (const route of [
+    "/api/work-hours/adherence",
+    "/api/work-hours/adherence/export",
+    "/api/work-hours/adherence/filters",
+    "/api/work-hours/adherence/summary",
+    "/api/meu-espaco/pendencias/hours/antiga"
+  ]) {
+    for (const method of ["GET", "POST"]) {
+      const response = await middleware(new NextRequest(`http://localhost${route}`, { method }));
+      assert.equal(response.status, 410, `${method} ${route}`);
+    }
+  }
+  for (const route of ["/api/work-hours", "/api/meu-espaco/pendencias/absence/falta", "/api/meu-espaco/pendencias/overtime/extra"]) {
+    assert.equal((await requestAs(route)).status, 401, route);
+  }
+});
+
 test("middleware permits password reset only for active ADMIN and WFM", async () => {
   for (const role of ["ADMIN", "WFM"]) {
     const response = await requestAs("/api/employees/reset-password", { role });

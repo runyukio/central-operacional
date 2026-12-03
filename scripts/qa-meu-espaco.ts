@@ -7,7 +7,7 @@ import { getMeuEspacoScope } from "../src/lib/meu-espaco-scope";
 import { getSpaceCoverage, justifySpaceCoverage } from "../src/lib/meu-espaco-coverage-service";
 import { getSpaceResults } from "../src/lib/meu-espaco-results-service";
 import { getSpaceMonthlyHours } from "../src/lib/meu-espaco-hours-service";
-import { listSpacePending } from "../src/lib/meu-espaco-pending-service";
+import { getSpacePendingItem, listSpacePending } from "../src/lib/meu-espaco-pending-service";
 import { spaceToday } from "../src/lib/meu-espaco-filters";
 import { moveSpaceDay, spaceMonthEnd } from "../src/lib/meu-espaco-filters";
 import { allPerformanceQueueIds, getPerformanceQueueMetadataById } from "../src/lib/performance-service";
@@ -17,6 +17,8 @@ async function main() {
   assert.ok(process.env.MEU_ESPACO_LOCAL_QA === "1" && ["localhost", "127.0.0.1"].includes(url.hostname) && url.pathname === "/quality_qa", "Requires explicit isolated local QA database.");
   const today = spaceToday(), month = today.slice(0, 7), start = `${month}-01`, end = spaceMonthEnd(month), tomorrow = moveSpaceDay(today, 1);
   const date = (day: string) => new Date(`${day}T00:00:00Z`);
+  const absenceDay = "2026-01-01";
+  const legacyAdherenceId = "qa-space-agent-00-hours";
   const lob = await prisma.lob.upsert({ where: { name: "ADS" }, update: {}, create: { name: "ADS" } });
   const team = await prisma.team.upsert({ where: { name_lobId: { name: "QA Meu Espaço", lobId: lob.id } }, update: {}, create: { name: "QA Meu Espaço", lobId: lob.id } });
   const shift = await prisma.shift.upsert({ where: { name: "Manhã (QA Espaço)" }, update: {}, create: { name: "Manhã (QA Espaço)", startsAt: "08:00", endsAt: "17:00", color: "#2563eb" } });
@@ -41,9 +43,21 @@ async function main() {
     const id = `qa-space-agent-${String(i).padStart(2, "0")}`;
     await prisma.employeeProfile.upsert({ where: { id }, update: {}, create: { ...base, id, fullName: `QA Parceiro ${String(i).padStart(2, "0")}`, wbLogin: id, roleTitle: "Agente", supervisorId: "qa-space-sup-a", skill: i === 1 ? "Account" : "Material Queues" } });
     const h = `${id}-hours`;
-    await prisma.workHourRecord.upsert({ where: { id: h }, update: {}, create: { id: h, employeeId: id, wbLogin: id, date: date(start), actualHours: i + 1, effectiveHours: i + 1 } });
-    await prisma.workHourAdherenceJustification.upsert({ where: { id: h }, update: {}, create: { id: h, reconciliationKey: h, employeeId: id, supervisorId: "qa-space-sup-a", date: date(start), slotKey: h, wbLogin: id, lob: "ADS", classification: "ADS", sourceDurationMs: 3600000 } });
+    const monthlyHours = { date: date(start), actualHours: i + 1, effectiveHours: i + 1 };
+    await prisma.workHourRecord.upsert({ where: { id: h }, update: monthlyHours, create: { id: h, employeeId: id, wbLogin: id, ...monthlyHours } });
+    if (i === 0) {
+      // Keep one valid legacy pending record to check that the all-items feed excludes it.
+      await prisma.workHourAdherenceJustification.upsert({
+        where: { id: legacyAdherenceId }, update: { date: date(start), status: "PENDING" },
+        create: { id: legacyAdherenceId, reconciliationKey: h, employeeId: id, supervisorId: "qa-space-sup-a", date: date(start), slotKey: h, wbLogin: id, lob: "ADS", classification: "ADS", sourceDurationMs: 3600000 }
+      });
+    }
     for (let day = start; day <= end; day = moveSpaceDay(day, 1)) await prisma.schedule.upsert({ where: { employeeId_date: { employeeId: id, date: date(day) } }, update: {}, create: { employeeId: id, date: date(day), shiftId: shift.id, lobId: lob.id, supervisorId: "qa-space-sup-a", startsAt: "08:00", endsAt: "17:00", status: "ESCALADO" } });
+    const absenceDate = date(absenceDay);
+    await prisma.schedule.upsert({
+      where: { employeeId_date: { employeeId: id, date: absenceDate } }, update: { status: "FALTA" },
+      create: { employeeId: id, date: absenceDate, shiftId: shift.id, lobId: lob.id, supervisorId: "qa-space-sup-a", startsAt: "08:00", endsAt: "17:00", status: "FALTA" }
+    });
   }
   const queue = allPerformanceQueueIds().find((id) => getPerformanceQueueMetadataById(id).lob === "ADS")!;
   for (let day = start; day < today; day = moveSpaceDay(day, 1)) {
@@ -90,16 +104,28 @@ async function main() {
   const hours1 = await getSpaceMonthlyHours(own, filtered);
   filtered.set("page", "2"); const hours2 = await getSpaceMonthlyHours(own, filtered);
   assert.equal(hours1.data[0].effectiveHours, 61); assert.equal(hours2.data.length, 11); assert.equal(hours2.data.at(-1)!.effectiveHours, 1);
+  const monthly = await getSpaceMonthlyHours(own, new URLSearchParams({ month, sort: "effectiveHours", direction: "desc" }));
+  assert.equal(monthly.pagination.total, 61);
+  assert.equal(monthly.data[0]?.effectiveHours, 61);
   for (const order of ["asc", "desc"]) {
-    const q = new URLSearchParams({ kind: "hours", search: "QA Parceiro", order });
-    const first = await listSpacePending(own, q); assert.equal(first.data.length, 50);
-    q.set("cursor", first.nextCursor!); const second = await listSpacePending(own, q); assert.equal(second.data.length, 11);
-    assert.equal(new Set([...first.data, ...second.data].map((row) => row.id)).size, 61);
+    const q = new URLSearchParams({ kind: order === "asc" ? "absence" : "all", search: "QA Parceiro", order });
+    const first = await listSpacePending(own, q);
+    assert.equal(first.data.length, 50);
+    assert.ok(first.nextCursor);
+    q.set("cursor", first.nextCursor);
+    const second = await listSpacePending(own, q);
+    assert.equal(second.data.length, 11);
+    assert.equal(second.nextCursor, null);
+    const rows = [...first.data, ...second.data];
+    assert.equal(new Set(rows.map((row) => row.id)).size, 61);
+    assert.ok(rows.every((row) => row.kind === "absence" && row.date === absenceDay && row.id !== legacyAdherenceId));
   }
+  assert.deepEqual((await listSpacePending(own, new URLSearchParams({ kind: "hours", search: "QA Parceiro" }))).data, []);
+  await assert.rejects(() => getSpacePendingItem(own, "hours", legacyAdherenceId), { status: 410 });
   const result = await getSpaceResults(own, new URLSearchParams({ startDate: start, endDate: moveSpaceDay(today, -1) }));
   const metrics = result.groups[0].metric.targets!;
   assert.equal(metrics.find((m) => m.id === "materialDaily")!.value, 300);
   assert.equal(metrics.find((m) => m.id === "aht")!.value, 75);
-  console.log("Local PostgreSQL QA passed: read-only coverage for every role, automatic closure and preserved history, weighted targets, 61-partner ordering/pagination and unchanged monthly hours.");
+  console.log("Local PostgreSQL QA passed: read-only coverage, weighted targets, 61 ABS results across pages, excluded legacy hour justifications and unchanged monthly hours.");
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());

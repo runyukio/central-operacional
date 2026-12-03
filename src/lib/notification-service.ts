@@ -2,8 +2,12 @@ import type { Actor, InternalNotificationRecord } from "@/lib/mock-db";
 import { listNotifications as listMockNotifications, markNotificationRead as markMockNotificationRead, recordErrorLog } from "@/lib/mock-db";
 import { ensureAdditionalRegistrationDataNotificationForUser } from "@/lib/additional-registration-data-service";
 import { prisma } from "@/lib/prisma";
+import { WORK_HOUR_JUSTIFICATIONS_ENABLED } from "@/lib/work-hour-justifications-feature";
 
 const allowDemoDataFallback = process.env.ALLOW_DEMO_LOGIN === "true" || process.env.ALLOW_DEMO_DATA === "true";
+const visibleNotificationEntities = WORK_HOUR_JUSTIFICATIONS_ENABLED ? {} : {
+  OR: [{ entity: null }, { entity: { not: "WorkHourAdherenceJustification" } }]
+};
 
 export async function listInternalNotifications(actor: Actor) {
   try {
@@ -12,7 +16,7 @@ export async function listInternalNotifications(actor: Actor) {
     await ensureAdditionalRegistrationDataNotificationForUser(user.id).catch(() => undefined);
 
     const notifications = await prisma.notification.findMany({
-      where: { userId: user.id, deletedAt: null },
+      where: { userId: user.id, deletedAt: null, ...visibleNotificationEntities },
       orderBy: { createdAt: "desc" },
       take: 30
     });
@@ -48,12 +52,12 @@ export async function markInternalNotificationRead(actor: Actor, id: string) {
 
     if (id === "ALL") {
       await prisma.notification.updateMany({
-        where: { userId: user.id, isRead: false, deletedAt: null },
+        where: { userId: user.id, isRead: false, deletedAt: null, ...visibleNotificationEntities },
         data: { isRead: true, readAt: new Date() }
       });
     } else {
       await prisma.notification.updateMany({
-        where: { id, userId: user.id },
+        where: { id, userId: user.id, ...visibleNotificationEntities },
         data: { isRead: true, readAt: new Date() }
       });
     }

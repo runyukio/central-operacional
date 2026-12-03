@@ -13,6 +13,7 @@ import { cancelAdherenceForDeletedWorkHours } from "@/lib/work-hours-adherence-c
 import { syncWorkHourAdherence } from "@/lib/work-hours-adherence-sync";
 import { filterWorkHourAdherenceRows } from "@/lib/work-hour-adherence-filters";
 import { decodeAdherenceCursor, scanAdherencePage } from "@/lib/work-hour-adherence-pagination";
+import { WORK_HOUR_JUSTIFICATIONS_DISABLED_MESSAGE, WORK_HOUR_JUSTIFICATIONS_ENABLED } from "@/lib/work-hour-justifications-feature";
 import { resolveCapturePeriod } from "@/lib/work-hours-capture-period";
 import { ADHERENCE_SUMMARY_SUPERVISORS, buildAdherenceSummary, type AdherenceSummaryResponse } from "@/lib/work-hour-adherence-summary";
 import { shiftCategoryName } from "@/lib/shift-display";
@@ -732,6 +733,8 @@ export async function exportWorkHourAdherenceJustifications(actor: Actor, filter
 }
 
 export async function answerWorkHourAdherenceJustification(actor: Actor, input: { id: string; justification: string }) {
+  if (!WORK_HOUR_JUSTIFICATIONS_ENABLED) return createPermissionError(WORK_HOUR_JUSTIFICATIONS_DISABLED_MESSAGE);
+
   const user = await getActiveUser(actor);
   if (!user || !canJustifyWorkHourAdherence({ role: user.role.name, status: user.status })) {
     return createPermissionError("Você não tem permissão para justificar esta pendência.");

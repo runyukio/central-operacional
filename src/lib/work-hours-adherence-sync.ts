@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { WORK_HOUR_JUSTIFICATIONS_ENABLED } from "./work-hour-justifications-feature";
 import { cancelAdherenceForDeletedWorkHours, cancelWorkHourAdherenceForDay } from "./work-hours-adherence-cleanup";
 import { isCaptureImportEligible, type CaptureEligibilityProfile } from "./work-hours-capture-eligibility";
 import { calculateOperationalHours, isProtectedCaptureScheduleStatus, shouldCreateLowAdherence } from "./work-hours-capture-integration-core";
@@ -17,6 +18,8 @@ export async function syncWorkHourAdherence(tx: Prisma.TransactionClient, input:
   source: "CAPTURE" | "MANUAL";
   sourceChanged?: boolean;
 }) {
+  if (!WORK_HOUR_JUSTIFICATIONS_ENABLED) return;
+
   const { employee, schedule, date, durationMs, actorId } = input;
   const dateKey = date.toISOString().slice(0, 10);
   if (!isCaptureImportEligible(employee, dateKey) || schedule.deletedAt || isProtectedCaptureScheduleStatus(schedule.status)) return;
