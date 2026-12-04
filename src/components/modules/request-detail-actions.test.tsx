@@ -36,6 +36,27 @@ test("explicit completion denial wins over legacy approval permission", () => {
   assert.match(render("Aprovado", undefined, true), />Concluir<\/button>/);
 });
 
+test("admin sees paired swap approval and refusal for each pending stage", () => {
+  for (const [stage, status, decision, label] of [
+    ["PARTNER", "Aberto", "canApprovePartnerStep", "Aprovar etapa do parceiro"],
+    ["SUPERVISOR", "Aberto", "canSupervisorStep", "Aprovar etapa"],
+    ["WFM", "Em análise", "canWfmFinal", "Aprovar final"]
+  ]) {
+    const html = renderToStaticMarkup(createElement(result.exports.RequestDetailContent, {
+      selected: {
+        id: "REQ-TEST", type: "Troca Casada", status, requester: "Solicitante", priority: "Média", area: "WFM", time: "",
+        [decision]: true, canReject: true,
+        payload: { internalType: "PAIRED_DAY_OFF_SWAP", stage, partnerApprovedByAdminAt: stage === "PARTNER" ? undefined : "2026-12-04" }
+      },
+      actorRole: "ADMIN", actionReason: "", setActionReason() {}, comment: "", setComment() {}, onMove() {}, onComment() {}
+    }));
+    assert.ok(html.includes(`>${label}</button>`));
+    assert.match(html, />Recusar<\/button>/);
+    assert.doesNotMatch(html, />Aceitar troca casada<\/button>/);
+    if (stage !== "PARTNER") assert.match(html, /Aprovada pelo ADMIN/);
+  }
+});
+
 function renderWfm(status: string, canWfmFinal: boolean, type = "WFM") {
   return renderToStaticMarkup(createElement(result.exports.RequestDetailContent, {
     selected: { id: "REQ-3144", type, status, requester: "Solicitante", priority: "Média", area: "WFM", time: "", canWfmFinal, canSupervisorStep: true },

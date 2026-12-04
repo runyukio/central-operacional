@@ -1,4 +1,4 @@
-import { canAdminRejectRequest } from "@/lib/request-routing";
+import { canAdminDecideRequest, type PairedSwapDecisionStage } from "@/lib/request-routing";
 import { Prisma, type EmployeeProfile, type Schedule } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { nextRequestCode } from "@/lib/request-code";
@@ -26,11 +26,13 @@ type Snapshot = Pick<Schedule, "id" | "employeeId" | "status" | "startsAt" | "en
 type SwapPayload = {
   internalType: typeof PAIRED_SWAP_KIND;
   dayOffKind: typeof PAIRED_SWAP_KIND;
-  stage: "PARTNER" | "SUPERVISOR" | "WFM" | "DONE";
+  stage: PairedSwapDecisionStage | "DONE";
   partnerEmployeeId: string; partnerUserId: string; partnerName: string;
   currentDayOffDate: string; desiredDayOffDate: string;
   requesterAcceptedAt: string; partnerAcceptedAt: string | null;
+  partnerApprovedByAdminAt?: string; partnerApprovedByAdminId?: string;
   supervisorApprovedAt?: string; supervisorApprovedById?: string;
+  supervisorApprovedByAdmin?: boolean;
   wfmApprovedAt?: string; wfmApprovedById?: string;
   snapshots: Snapshot[]; justification: string;
   scheduleApplicationStatus: string;
@@ -130,10 +132,10 @@ async function notify(tx: Prisma.TransactionClient, request: PairedRequest, ids:
   } });
 }
 
-async function supervisorUserId(tx: Prisma.TransactionClient, supervisorId: string | null) {
+async function supervisorUserId(tx: Prisma.TransactionClient, supervisorId: string | null, required = true) {
   const supervisor = supervisorId ? await tx.employeeProfile.findUnique({ where: { id: supervisorId }, select: { userId: true } }) : null;
-  if (!supervisor?.userId) throw new PairedSwapError("O supervisor do solicitante precisa ter um usuário vinculado.");
-  return supervisor.userId;
+  if (required && !supervisor?.userId) throw new PairedSwapError("O supervisor do solicitante precisa ter um usuário vinculado.");
+  return supervisor?.userId ?? null;
 }
 
 export async function createPairedSwap(userId: string, input: CreateRequestInput) {
@@ -177,33 +179,34 @@ export async function createPairedSwap(userId: string, input: CreateRequestInput
   }, { timeout: 15000 });
 }
 
-function pairedSwapDecision(payload: SwapPayload, userId: string, requesterId: string, role: string, supervisorId: string, status: RequestStatus) {
+function pairedSwapDecision(payload: SwapPayload, userId: string, requesterId: string, role: string, supervisorId: string | null, status: RequestStatus) {
   if (payload.stage === "DONE") throw new PairedSwapError("Esta troca casada já foi encerrada.");
   if (status === "Cancelado" && userId === requesterId) return "CANCEL";
-  const normalized = normalizeRole(role);
-  if (status === "Recusado" && normalized === "ADMIN") return "REJECT";
-  const authorized = payload.stage === "PARTNER" ? userId === payload.partnerUserId
-    : payload.stage === "SUPERVISOR" ? userId === supervisorId && normalized === "SUPERVISOR"
-    : payload.stage === "WFM" && ["ADMIN", "WFM"].includes(normalized);
+  const authorized = role === "ADMIN" || (payload.stage === "PARTNER" ? userId === payload.partnerUserId
+    : payload.stage === "SUPERVISOR" ? userId === supervisorId && role === "SUPERVISOR"
+    : payload.stage === "WFM" && role === "WFM");
   if (!authorized) throw new PairedSwapError("Sem permissão para decidir nesta etapa da troca casada.");
   if (status === "Recusado") return "REJECT";
   if (status !== "Aprovado") throw new PairedSwapError("Use aceitar ou recusar na etapa atual da troca casada.");
   return payload.stage;
 }
 
-export async function updatePairedSwap(actor: Actor, userId: string, id: string, status: RequestStatus, reason?: string) {
+export async function updatePairedSwap(actor: Actor, userId: string, id: string, status: RequestStatus, reason?: string, expectedStage?: PairedSwapDecisionStage) {
   return prisma.$transaction(async tx => {
     await lock(tx);
     const request = await tx.request.findUniqueOrThrow({ where: { id }, include });
     if (request.deletedAt) throw new PairedSwapError("Solicitação não encontrada.");
     if (["RECUSADO", "CANCELADO", "CONCLUIDO"].includes(request.status)) throw new PairedSwapError("Esta troca casada já foi encerrada.");
     const payload = request.payload as unknown as SwapPayload;
-    const adminRejection = status === "Recusado" && normalizeRole(actor.role) === "ADMIN";
-    if (adminRejection && !canAdminRejectRequest("ADMIN", request.status, request.payload as Record<string, unknown>)) {
+    const role = normalizeRole(actor.role);
+    const isAdmin = role === "ADMIN";
+    const currentStage = payload.stage;
+    const adminRejection = isAdmin && status === "Recusado";
+    if (adminRejection && !canAdminDecideRequest(role, request.status, request.payload as Record<string, unknown>)) {
       throw new PairedSwapError("Não é possível recusar uma solicitação já aprovada ou aplicada ao cronograma.");
     }
     if (status === "Concluído") {
-      if (!["ADMIN", "WFM"].includes(normalizeRole(actor.role))) throw new PairedSwapError("Sem permissão para concluir esta troca casada.");
+      if (!["ADMIN", "WFM"].includes(role)) throw new PairedSwapError("Sem permissão para concluir esta troca casada.");
       if (!canConcludePairedSwap(actor.role, request.status, payload)) throw new PairedSwapError("A troca casada precisa estar aprovada e com os cronogramas atualizados antes da conclusão.");
       // Approval already applied the four schedule changes. Completion only closes the request.
       const action = "Conclusão administrativa da troca casada";
@@ -219,8 +222,16 @@ export async function updatePairedSwap(actor: Actor, userId: string, id: string,
       return { request: saved, scheduleUpdated: false };
     }
     if (request.status === "APROVADO") throw new PairedSwapError("Esta troca casada já foi encerrada.");
-    const supervisorId = adminRejection || status === "Cancelado" && request.requesterId === userId || status === "Recusado" && payload.stage === "PARTNER" ? "" : await supervisorUserId(tx, request.employee?.supervisorId ?? null);
-    const decision = pairedSwapDecision(payload, userId, request.requesterId, actor.role, supervisorId, status);
+    if (isAdmin && status === "Aprovado" && !canAdminDecideRequest(role, request.status, request.payload as Record<string, unknown>)) {
+      throw new PairedSwapError("Esta troca casada já foi processada ou aplicada ao cronograma.");
+    }
+    if (status === "Aprovado" && ((expectedStage && expectedStage !== currentStage) || (isAdmin && currentStage !== "WFM" && !expectedStage))) {
+      throw new PairedSwapError("Reabra a solicitação para confirmar a etapa atual da troca casada.");
+    }
+    const needsSupervisor = !adminRejection && !(status === "Cancelado" && request.requesterId === userId) && !(status === "Recusado" && currentStage === "PARTNER");
+    const requiresSupervisor = currentStage === "WFM" ? !payload.supervisorApprovedByAdmin : !isAdmin;
+    const supervisorId = needsSupervisor ? await supervisorUserId(tx, request.employee?.supervisorId ?? null, requiresSupervisor) : null;
+    const decision = pairedSwapDecision(payload, userId, request.requesterId, role, supervisorId, status);
     if (decision === "REJECT" && !reason?.trim()) throw new PairedSwapError("Informe o motivo da recusa.");
     const now = new Date().toISOString();
     let nextStatus: PairedRequest["status"] = request.status;
@@ -241,17 +252,31 @@ export async function updatePairedSwap(actor: Actor, userId: string, id: string,
         return saved && Object.entries(snapshot(row)).every(([key, value]) => saved[key] === value);
       });
       if (!unchanged) throw new PairedSwapError("O cronograma mudou desde o aceite. Cancele e solicite uma nova troca casada.");
+      const partnerStageApproved = payload.partnerAcceptedAt || (payload.partnerApprovedByAdminAt && payload.partnerApprovedByAdminId);
       if (decision === "PARTNER") {
-        payload.partnerAcceptedAt = now; payload.stage = "SUPERVISOR";
-        action = "Aceite do parceiro"; recipients.push(supervisorId);
+        if (isAdmin) {
+          payload.partnerApprovedByAdminAt = now;
+          payload.partnerApprovedByAdminId = userId;
+        } else {
+          payload.partnerAcceptedAt = now;
+        }
+        payload.stage = "SUPERVISOR";
+        action = isAdmin ? "Aprovação administrativa da etapa do parceiro" : "Aceite do parceiro";
+        if (supervisorId) recipients.push(supervisorId);
       } else if (decision === "SUPERVISOR") {
-        if (!payload.partnerAcceptedAt || !payload.requesterAcceptedAt) throw new PairedSwapError("Os dois parceiros precisam aceitar antes do supervisor.");
+        if (!partnerStageApproved || !payload.requesterAcceptedAt) throw new PairedSwapError("Confirme o aceite do solicitante e a decisão na etapa do parceiro antes da supervisão.");
         payload.supervisorApprovedAt = now; payload.supervisorApprovedById = userId; payload.stage = "WFM";
-        nextStatus = "EM_ANALISE"; action = "Aprovação do supervisor";
+        if (isAdmin) payload.supervisorApprovedByAdmin = true;
+        nextStatus = "EM_ANALISE";
+        action = isAdmin ? "Aprovação administrativa da etapa da supervisão" : "Aprovação do supervisor";
         const wfm = await tx.user.findMany({ where: { status: "ACTIVE", role: { name: "WFM" } }, select: { id: true } });
         recipients.push(...wfm.map(row => row.id));
       } else {
-        if (!payload.partnerAcceptedAt || !payload.requesterAcceptedAt || !payload.supervisorApprovedAt || payload.supervisorApprovedById !== supervisorId) throw new PairedSwapError("A troca precisa dos dois aceites e da aprovação do supervisor antes do WFM.");
+        const supervisorStepApproved = payload.supervisorApprovedAt && payload.supervisorApprovedById
+          && (payload.supervisorApprovedByAdmin === true || payload.supervisorApprovedById === supervisorId);
+        if (!partnerStageApproved || !payload.requesterAcceptedAt || !supervisorStepApproved) {
+          throw new PairedSwapError("A troca precisa do aceite do solicitante e das etapas do parceiro e da supervisão aprovadas antes do WFM.");
+        }
         // Preserve daily coverage and exact working hours by transferring the work on each date.
         const sources = [rows[2], rows[3], rows[0], rows[1]];
         for (const [index, row] of rows.entries()) {
@@ -269,13 +294,19 @@ export async function updatePairedSwap(actor: Actor, userId: string, id: string,
           await tx.auditLog.create({ data: { actorId: userId, action: "ALTERACAO_ESCALA", entity: "Schedule", entityId: row.id, previousValue: snapshot(row), newValue: { ...data, requestId: id }, reason: data.observation } });
         }
         payload.stage = "DONE"; payload.scheduleApplicationStatus = "APPLIED"; payload.wfmApprovedAt = now; payload.wfmApprovedById = userId;
-        nextStatus = "APROVADO"; action = "Aprovação final WFM e atualização dos dois cronogramas"; recipients.push(supervisorId);
+        nextStatus = "APROVADO";
+        action = isAdmin ? "Aprovação final administrativa e atualização dos dois cronogramas" : "Aprovação final WFM e atualização dos dois cronogramas";
+        if (supervisorId) recipients.push(supervisorId);
       }
     }
     const saved = await tx.request.update({ where: { id }, data: { status: nextStatus, payload: payload as unknown as Prisma.InputJsonObject,
       history: { create: { actorId: userId, action, from: request.status, to: nextStatus, reason } }
     }, include });
-    await tx.auditLog.create({ data: { actorId: userId, action: decision === "REJECT" ? "RECUSA" : decision === "CANCEL" ? "EDICAO" : "APROVACAO", entity: "Request", entityId: id, reason: action, newValue: { status: nextStatus, stage: payload.stage } } });
+    await tx.auditLog.create({ data: {
+      actorId: userId, action: decision === "REJECT" ? "RECUSA" : decision === "CANCEL" ? "EDICAO" : "APROVACAO",
+      entity: "Request", entityId: id, reason: reason?.trim() || action,
+      previousValue: { status: request.status, stage: currentStage }, newValue: { status: nextStatus, stage: payload.stage }
+    } });
     await notify(tx, saved, recipients, `${saved.code}: ${action}. ${reason ?? ""}`);
     return { request: saved, scheduleUpdated: payload.scheduleApplicationStatus === "APPLIED" };
   }, { timeout: 15000 });

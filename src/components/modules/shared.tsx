@@ -3,7 +3,7 @@
 import { formatPipelineDate, type RequestSla } from "@/lib/request-pipeline";
 import { RequestSlaBadge } from "./request-sla-badge";
 
-import { canAdminRejectRequest, isDirectWfmRequest } from "@/lib/request-routing";
+import { canAdminDecideRequest, isDirectWfmRequest } from "@/lib/request-routing";
 import { scheduleDisplayLabel } from "@/lib/schedule-display-label";
 import * as Dialog from "@radix-ui/react-dialog";
 import { type InputHTMLAttributes, useEffect, useRef, useState } from "react";
@@ -53,6 +53,7 @@ export type ClientRequest = {
   canConclude?: boolean;
   canReject?: boolean;
   canPartnerAccept?: boolean;
+  canApprovePartnerStep?: boolean;
   canCancelPairedSwap?: boolean;
   time: string;
   description?: string;
@@ -1160,17 +1161,23 @@ export function RequestDetailContent({
 
   const payload = selected.payload ?? {};
   const dayOffKind = dayOffKindFromRequest(selected);
+  const isPairedSwap = dayOffKind === "PAIRED_DAY_OFF_SWAP";
   const isProcessed = ["Recusado", "Concluído", "Cancelado"].includes(selected.status);
   const isApproved = selected.status === "Aprovado";
   const directWfm = isDirectWfmRequest(selected.type);
-  const canSupervisorStep = !directWfm && selected.status === "Aberto" && Boolean(selected.canSupervisorStep);
-  const canWfmFinal = (selected.status === "Em análise" || (directWfm && selected.status === "Aberto")) && Boolean(selected.canWfmFinal);
-  const canPartnerAccept = Boolean(selected.canPartnerAccept) && selected.status === "Aberto";
-  const canReject = !isProcessed && Boolean(selected.canReject ?? (actorRole === "ADMIN" ? canAdminRejectRequest(actorRole, selected.status, payload) : canSupervisorStep || canWfmFinal || canPartnerAccept));
+  const canDecide = !isApproved && !isProcessed;
+  const canSupervisorStep = canDecide && (isPairedSwap || (!directWfm && selected.status === "Aberto")) && Boolean(selected.canSupervisorStep);
+  const canWfmFinal = canDecide && (isPairedSwap || selected.status === "Em análise" || (directWfm && selected.status === "Aberto")) && Boolean(selected.canWfmFinal);
+  const canPartnerAccept = canDecide && Boolean(selected.canPartnerAccept);
+  const canApprovePartnerStep = canDecide && Boolean(selected.canApprovePartnerStep);
+  const canReject = canDecide && Boolean(selected.canReject ?? (actorRole === "ADMIN" ? canAdminDecideRequest(actorRole, selected.status, payload) : canSupervisorStep || canWfmFinal || canPartnerAccept));
   const canConclude = selected.status === "Aprovado" && Boolean(selected.canConclude ?? selected.canWfmFinal);
   const canCancel = dayOffKind === "PAIRED_DAY_OFF_SWAP" ? Boolean(selected.canCancelPairedSwap) : !isProcessed && !isApproved && actorRole === "COLABORADOR" && selected.status === "Aberto";
   const buttonsDisabled = Boolean(actionPending) || isProcessed;
-  const actionInput = dayOffKind === "DAY_OFF_SELL" && canWfmFinal ? approvalData : undefined;
+  const actionInput = isPairedSwap && typeof payload.stage === "string"
+    ? { expectedPairedSwapStage: payload.stage }
+    : dayOffKind === "DAY_OFF_SELL" && canWfmFinal ? approvalData : undefined;
+  const approvalLabel = canApprovePartnerStep ? "Aprovar etapa do parceiro" : canWfmFinal ? "Aprovar final" : "Aprovar etapa";
   const stageText: Record<string, string> = {
     Aberto: directWfm ? "Aguardando WFM" : "Aguardando supervisor",
     "Em análise": "Aguardando WFM",
@@ -1213,8 +1220,8 @@ export function RequestDetailContent({
           <p><strong>Parceiro:</strong> {String(payload.partnerName ?? "-")}</p>
           <p><strong>Folga do solicitante:</strong> {String(payload.currentDayOffDate ?? "-")} → trabalhará no horário do parceiro.</p>
           <p><strong>Folga do parceiro:</strong> {String(payload.desiredDayOffDate ?? "-")} → o solicitante folgará e o parceiro trabalhará no horário dele.</p>
-          <p>Aceite do solicitante: {payload.requesterAcceptedAt ? "Confirmado" : "Pendente"} • Aceite do parceiro: {payload.partnerAcceptedAt ? "Confirmado" : "Pendente"}</p>
-          <p>Supervisor: {payload.supervisorApprovedAt ? "Aprovado" : "Pendente"} • WFM: {payload.wfmApprovedAt ? "Aprovado" : "Pendente"}</p>
+          <p>Aceite do solicitante: {payload.requesterAcceptedAt ? "Confirmado" : "Pendente"} • Etapa do parceiro: {payload.partnerApprovedByAdminAt ? "Aprovada pelo ADMIN" : payload.partnerAcceptedAt ? "Aceita pelo parceiro" : "Pendente"}</p>
+          <p>Supervisão: {payload.supervisorApprovedByAdmin ? "Aprovada pelo ADMIN" : payload.supervisorApprovedAt ? "Aprovada pelo supervisor" : "Pendente"} • WFM: {payload.wfmApprovedAt ? "Aprovado" : "Pendente"}</p>
         </div>
       ) : null}
       <div className="rounded-lg border border-border bg-slate-50 p-4 text-sm text-muted">
@@ -1313,8 +1320,8 @@ export function RequestDetailContent({
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        {canPartnerAccept ? <button disabled={buttonsDisabled} onClick={() => onMove(selected.id, "Aprovado")} className="rounded-lg bg-emerald-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{actionPending.endsWith(":Aprovado") ? "Aceitando..." : "Aceitar troca casada"}</button> : null}
-        {canSupervisorStep || canWfmFinal ? <button disabled={buttonsDisabled} onClick={() => onMove(selected.id, "Aprovado", actionInput)} className="rounded-lg bg-emerald-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{actionPending.endsWith(":Aprovado") ? "Aprovando..." : canWfmFinal ? "Aprovar final" : "Aprovar etapa"}</button> : null}
+        {canPartnerAccept ? <button disabled={buttonsDisabled} onClick={() => onMove(selected.id, "Aprovado", actionInput)} className="rounded-lg bg-emerald-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{actionPending.endsWith(":Aprovado") ? "Aceitando..." : "Aceitar troca casada"}</button> : null}
+        {canApprovePartnerStep || canSupervisorStep || canWfmFinal ? <button disabled={buttonsDisabled} onClick={() => onMove(selected.id, "Aprovado", actionInput)} className="rounded-lg bg-emerald-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{actionPending.endsWith(":Aprovado") ? "Aprovando..." : approvalLabel}</button> : null}
         {canReject ? <button disabled={buttonsDisabled} onClick={() => onMove(selected.id, "Recusado")} className="rounded-lg bg-red-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{actionPending.endsWith(":Recusado") ? "Recusando..." : "Recusar"}</button> : null}
         {canConclude ? <button disabled={Boolean(actionPending)} onClick={() => onMove(selected.id, "Concluído")} className="rounded-lg border border-border bg-white px-4 py-3 text-sm font-bold disabled:opacity-60">{actionPending.endsWith(":Concluído") ? "Concluindo..." : "Concluir"}</button> : null}
         {canCancel ? <button disabled={buttonsDisabled} onClick={() => onMove(selected.id, "Cancelado")} className="rounded-lg border border-border bg-white px-4 py-3 text-sm font-bold disabled:opacity-60">{actionPending.endsWith(":Cancelado") ? "Cancelando..." : "Cancelar"}</button> : null}

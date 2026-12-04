@@ -34,9 +34,11 @@ Cada registro inclui `createdAtIso` e `sla`: `receivedAt`, `closedAt`, `dueAt`, 
 
 A consulta obtém a evidência de prazo em lote e carrega os dados completos de apresentação apenas dos IDs da página atual. O acesso por perfil, o escopo pessoal e os filtros legados continuam aplicados nas duas leituras. O impacto no requerido permanece no detalhe.
 
-## Recusa administrativa
+## Aprovação e recusa administrativas
 
-ADMIN pode recusar nas etapas de aceite do parceiro, supervisor e WFM, com motivo obrigatório, histórico e auditoria. A autorização de recusa é independente da autorização para aprovar a etapa. A recusa fica indisponível e é negada também no serviço se o pedido já foi aprovado, encerrado ou teve cronograma/efeitos aplicados. Não há reversão de cronogramas. A API informa `canReject` para a interface.
+ADMIN pode aprovar ou recusar em cada etapa pendente. Na Troca Casada, a aprovação administrativa da etapa do parceiro é registrada separadamente do aceite pessoal. A aprovação administrativa da supervisão também identifica quem decidiu. As duas primeiras aprovações encaminham a troca à etapa seguinte. A aprovação final aplica os cronogramas conforme as validações do fluxo.
+
+O motivo da recusa é obrigatório. O histórico e a auditoria registram as decisões administrativas. Solicitações aprovadas ou encerradas preservam sua decisão e os efeitos já aplicados.
 
 ## Validação
 
