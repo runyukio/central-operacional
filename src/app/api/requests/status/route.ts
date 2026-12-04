@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { getApiActor } from "@/lib/api-actor";
+import { pairedSwapDecisionStages } from "@/lib/request-routing";
 import { updateOperationalRequestStatus } from "@/lib/request-service";
 
 const updateStatusSchema = z.object({
@@ -12,7 +13,8 @@ const updateStatusSchema = z.object({
     finalApprovedShift: z.string().optional(),
     finalApprovedStartTime: z.string().optional(),
     finalApprovedEndTime: z.string().optional(),
-    confirmCoverageWarning: z.union([z.boolean(), z.string()]).optional()
+    confirmCoverageWarning: z.union([z.boolean(), z.string()]).optional(),
+    expectedPairedSwapStage: z.enum(pairedSwapDecisionStages).optional()
   }).optional()
 });
 

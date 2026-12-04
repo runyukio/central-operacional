@@ -354,7 +354,10 @@ export function RequestsKanbanPage() {
       setSelected(payload.data);
       void loadRequests(filtersRef.current, pageRef.current);
       setActionReason("");
-      setActionMessage(payload.scheduleUpdated ? "Solicitação aprovada e cronograma atualizado." : payload.data.status === "Em análise" ? "Solicitação enviada para análise do WFM." : `Solicitação ${payload.data.id} atualizada para ${payload.data.status}.`);
+      setActionMessage(payload.scheduleUpdated ? "Solicitação aprovada e cronograma atualizado."
+        : status === "Aprovado" && payload.data.payload?.stage === "SUPERVISOR" ? "Etapa do parceiro aprovada. Solicitação encaminhada à supervisão."
+        : payload.data.status === "Em análise" ? "Solicitação enviada para análise do WFM."
+        : `Solicitação ${payload.data.id} atualizada para ${payload.data.status}.`);
     };
     try {
       applyPayload(await patchStatus());

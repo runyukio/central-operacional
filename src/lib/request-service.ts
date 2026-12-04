@@ -1,5 +1,5 @@
 import { calculateRequestSla, requestDateBoundary, requestNextAction, selectPipeline } from "@/lib/request-pipeline";
-import { canAdminRejectRequest, isDirectWfmRequest } from "@/lib/request-routing";
+import { canAdminDecideRequest, isDirectWfmRequest, type PairedSwapDecisionStage } from "@/lib/request-routing";
 import { AuditAction, Prisma, type ScheduleStatus } from "@prisma/client";
 import { validateDayOffRequestPolicy } from "@/lib/day-off-request-policy";
 
@@ -204,6 +204,7 @@ export type RequestStatusActionInput = {
   finalApprovedStartTime?: string;
   finalApprovedEndTime?: string;
   confirmCoverageWarning?: boolean | string;
+  expectedPairedSwapStage?: PairedSwapDecisionStage;
 };
 
 export async function listOperationalRequests(actor: Actor, filters: RequestFilters = {}) {
@@ -448,17 +449,18 @@ export async function updateOperationalRequestStatus(actor: Actor, id: string, s
     if (!user) return "FORBIDDEN" as const;
     diagnostics.userId = user.id;
     diagnostics.normalizedRole = normalizeRole(actor.role);
+    if (diagnostics.normalizedRole === "ADMIN" && (user.status !== "ACTIVE" || normalizeRole(user.role?.name) !== "ADMIN")) return "FORBIDDEN" as const;
 
     const existing = await prisma.request.findFirst({
       where: { OR: [{ id }, { code: id }] },
       include: requestInclude
     });
 
-    if (!existing) return null;
+    if (!existing || existing.deletedAt) return null;
     if (isPairedSwap(existing.type.name, existing.payload)) {
       if (user.status !== "ACTIVE") return "FORBIDDEN" as const;
       diagnostics.pairedSwap = true;
-      const result = await updatePairedSwap(actor, user.id, existing.id, status, reason);
+      const result = await updatePairedSwap(actor, user.id, existing.id, status, reason, actionInput.expectedPairedSwapStage);
       return { data: mapPrismaRequest(result.request, user, actor), scheduleUpdated: result.scheduleUpdated, persisted: true };
     }
     diagnostics.currentStatus = existing.status;
@@ -488,6 +490,7 @@ export async function updateOperationalRequestStatus(actor: Actor, id: string, s
       });
 
       if (!current) throw new DomainError("Solicitação não encontrada.");
+      if (current.status !== existing.status) throw new DomainError("A etapa desta solicitação mudou. Reabra o detalhe para confirmar a decisão.");
       const transition = resolveRequestTransition(actor, user, current, status);
       if (transition === "FORBIDDEN") throw new DomainError("Sem permissão para alterar esta solicitação.");
       if ("error" in transition) throw new DomainError(transition.error);
@@ -1323,8 +1326,8 @@ function resolveRequestTransition(actor: Actor, user: ActiveUser, request: Prism
     return { error: "Esta solicitação já foi processada." };
   }
 
-  if (role === "ADMIN" && target === "RECUSADO" && !canAdminRejectRequest(role, request.status, request.payload as Record<string, unknown> | null)) {
-    return { error: "Não é possível recusar uma solicitação já aprovada ou aplicada ao cronograma." };
+  if (role === "ADMIN" && (target === "APROVADO" || target === "RECUSADO") && !canAdminDecideRequest(role, request.status, request.payload as Record<string, unknown> | null)) {
+    return { error: "Esta solicitação já foi processada ou aplicada ao cronograma." };
   }
 
   if (role === "COLABORADOR") {
@@ -1481,6 +1484,9 @@ function mapPrismaRequest(request: PrismaRequestForDisplay, user?: ActiveUser, a
   const isAdminLike = ["ADMIN", "GESTOR"].includes(role);
   const canSupervisorStep = !isDirectWfmRequest(request.type.name) && (isAdminLike || (role === "SUPERVISOR" && (isDayOffRequest(request) || isShiftChangeRequest(request))));
   const canWfmFinal = wfmFinalRoles.includes(role);
+  const isPaired = isPairedSwap(request.type.name, payload);
+  const canAdminDecide = canAdminDecideRequest(role, request.status, payload);
+  const canDecide = role !== "ADMIN" || canAdminDecide;
   const history = "history" in request ? request.history : [];
   const comments = "comments" in request ? request.comments : [];
   return {
@@ -1500,10 +1506,12 @@ function mapPrismaRequest(request: PrismaRequestForDisplay, user?: ActiveUser, a
       supervisor: request.employee?.supervisor?.fullName, assignee: request.assignee?.name }),
     sla: calculateRequestSla({ type: request.type.name, status: request.status, payload, createdAt: request.createdAt, history }),
     createdAtIso: request.createdAt.toISOString(),
-    canSupervisorStep: isPairedSwap(request.type.name, payload) ? payload.stage === "SUPERVISOR" && role === "SUPERVISOR" && request.employee?.supervisor?.userId === user?.id : canSupervisorStep,
-    canWfmFinal: isPairedSwap(request.type.name, payload) ? payload.stage === "WFM" && canWfmFinal : canWfmFinal,
-    canReject: role === "ADMIN" ? canAdminRejectRequest(role, request.status, payload)
-      : isPairedSwap(request.type.name, payload)
+    canSupervisorStep: canDecide && (isPaired
+      ? payload.stage === "SUPERVISOR" && (canAdminDecide || (role === "SUPERVISOR" && request.employee?.supervisor?.userId === user?.id))
+      : canSupervisorStep),
+    canWfmFinal: canDecide && canWfmFinal && (!isPaired || payload.stage === "WFM"),
+    canReject: role === "ADMIN" ? canAdminDecide
+      : isPaired
         ? request.status !== "APROVADO" && !(immutableStatuses as readonly string[]).includes(request.status) &&
           ((payload.stage === "PARTNER" && payload.partnerUserId === user?.id) ||
            (payload.stage === "SUPERVISOR" && role === "SUPERVISOR" && request.employee?.supervisor?.userId === user?.id) ||
@@ -1511,9 +1519,10 @@ function mapPrismaRequest(request: PrismaRequestForDisplay, user?: ActiveUser, a
         : (request.status === "ABERTO" && !isDirectWfmRequest(request.type.name) && canSupervisorStep) ||
           (request.status === "ABERTO" && isDirectWfmRequest(request.type.name) && canWfmFinal) ||
           (["EM_ANALISE", "AGUARDANDO_APROVACAO", "AJUSTE_SOLICITADO"].includes(request.status) && canWfmFinal),
-    canConclude: isPairedSwap(request.type.name, payload) ? canConcludePairedSwap(role, request.status, payload) : request.status === "APROVADO" && canWfmFinal,
-    canPartnerAccept: isPairedSwap(request.type.name, payload) && payload.stage === "PARTNER" && payload.partnerUserId === user?.id,
-    canCancelPairedSwap: isPairedSwap(request.type.name, payload) && request.requesterId === user?.id && payload.stage !== "DONE",
+    canConclude: isPaired ? canConcludePairedSwap(role, request.status, payload) : request.status === "APROVADO" && canWfmFinal,
+    canPartnerAccept: isPaired && payload.stage === "PARTNER" && role !== "ADMIN" && payload.partnerUserId === user?.id,
+    canApprovePartnerStep: isPaired && payload.stage === "PARTNER" && canAdminDecide,
+    canCancelPairedSwap: isPaired && request.requesterId === user?.id && payload.stage !== "DONE",
     time: formatDateTime(request.createdAt),
     description: request.description,
     payload,

@@ -54,6 +54,7 @@ export type RequestRecord = {
   canConclude?: boolean;
   canReject?: boolean;
   canPartnerAccept?: boolean;
+  canApprovePartnerStep?: boolean;
   canCancelPairedSwap?: boolean;
   sla?: RequestSla;
   createdAtIso?: string;

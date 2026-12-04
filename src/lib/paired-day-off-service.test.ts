@@ -164,31 +164,42 @@ test("paired completion rejects early stages, unauthorized users, unapplied swap
   assert.equal(state.requestHistories.length, 0);
 });
 
-test("admin sees and executes final approval through the request service after both acceptances and supervisor approval", async t => {
+test("admin can approve each paired swap stage without recording consent on the partner's behalf", async t => {
   const { state } = fixture(t);
   await createPairedSwap("requester-user", input);
   const original = structuredClone(state.schedules);
   mockPrismaDelegate(t, "user", { findUnique: async () => ({ id: "admin-user", name: "Admin", email: adminActor.email, role: { name: "ADMIN" }, status: "ACTIVE", employeeProfile: null }) });
   mockPrismaDelegate(t, "request", { findFirst: async () => state.request, findMany: async () => [state.request], count: async () => 1, groupBy: async () => [] });
   mockPrismaDelegate(t, "employeeProfile", { findMany: async () => [] });
-  for (const stage of ["PARTNER", "SUPERVISOR"]) {
+  await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado"), /confirmar a etapa atual/);
+  for (const stage of ["PARTNER", "SUPERVISOR"] as const) {
     assert.equal(state.request.payload.stage, stage);
     const detail = await getOperationalRequest(adminActor, "swap");
     assert.ok(detail);
     assert.equal(detail.canPartnerAccept, false);
-    assert.equal(detail.canSupervisorStep, false);
+    assert.equal(detail.canApprovePartnerStep, stage === "PARTNER");
+    assert.equal(detail.canSupervisorStep, stage === "SUPERVISOR");
     assert.equal(detail.canWfmFinal, false);
-    await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado"), /Sem permissão/);
+    assert.equal(detail.canReject, true);
+    const approval = await updateOperationalRequestStatus(adminActor, "swap", "Aprovado", undefined, { expectedPairedSwapStage: stage });
+    assert.ok(approval && approval !== "FORBIDDEN" && "data" in approval, JSON.stringify(approval));
+    assert.equal(approval.scheduleUpdated, false);
+    assert.equal(approval.data.payload?.stage, stage === "PARTNER" ? "SUPERVISOR" : "WFM");
+    await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado", undefined, stage), /confirmar a etapa atual/);
     assert.deepEqual(state.schedules, original);
-    if (stage === "PARTNER") await updatePairedSwap(partnerActor, "partner-user", "swap", "Aprovado");
   }
-  await updatePairedSwap(supervisorActor, "supervisor-user", "swap", "Aprovado");
+  assert.equal(state.request.payload.partnerAcceptedAt, null);
+  assert.ok(state.request.payload.partnerApprovedByAdminAt);
+  assert.equal(state.request.payload.partnerApprovedByAdminId, "admin-user");
+  assert.equal(state.request.payload.supervisorApprovedById, "admin-user");
+  assert.equal(state.request.payload.supervisorApprovedByAdmin, true);
   const detail = await getOperationalRequest(adminActor, "swap");
   assert.ok(detail);
   assert.equal(detail.status, "Em análise");
   assert.equal(detail.canWfmFinal, true);
+  assert.equal(detail.canReject, true);
   assert.equal((await listOperationalRequests(adminActor)).data[0].canWfmFinal, true);
-  const result = await updateOperationalRequestStatus(adminActor, "swap", "Aprovado");
+  const result = await updateOperationalRequestStatus(adminActor, "swap", "Aprovado", undefined, { expectedPairedSwapStage: "WFM" });
   assert.ok(result && result !== "FORBIDDEN" && "data" in result, JSON.stringify(result));
   assert.equal(result.scheduleUpdated, true);
   assert.equal(result.persisted, true);
@@ -198,7 +209,9 @@ test("admin sees and executes final approval through the request service after b
   assert.equal(state.request.payload.scheduleApplicationStatus, "APPLIED");
   assert.equal(state.request.payload.wfmApprovedById, "admin-user");
   assert.ok(state.request.payload.wfmApprovedAt);
-  assert.ok(state.audits.some(row => row.entity === "Request" && row.action === "APROVACAO" && row.actorId === "admin-user"));
+  assert.deepEqual(state.audits.filter(row => row.entity === "Request" && row.action === "APROVACAO").map(row => [row.actorId, row.previousValue.stage, row.newValue.stage]), [
+    ["admin-user", "PARTNER", "SUPERVISOR"], ["admin-user", "SUPERVISOR", "WFM"], ["admin-user", "WFM", "DONE"]
+  ]);
   assert.deepEqual(state.schedules.map(row => [row.status, row.startsAt, row.endsAt]), [
     ["TROCA_APROVADA", "22:00", "08:00"], ["FOLGA_APROVADA", null, null], ["FOLGA_APROVADA", null, null], ["TROCA_APROVADA", "23:00", "08:00"]
   ]);
@@ -231,7 +244,7 @@ test("admin final approval preserves required acceptances, responsible superviso
   const original = structuredClone(state.schedules);
   for (const patch of [{ requesterAcceptedAt: null }, { partnerAcceptedAt: null }, { supervisorApprovedAt: null }, { supervisorApprovedById: "unrelated-supervisor" }]) {
     state.request.payload = { ...payload, ...patch };
-    await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado"), /dois aceites/);
+    await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado"), /aceite do solicitante/);
     assert.deepEqual(state.schedules, original);
   }
   state.request.payload = payload;
