@@ -225,8 +225,12 @@ export async function updatePairedSwap(actor: Actor, userId: string, id: string,
     if (isAdmin && status === "Aprovado" && !canAdminDecideRequest(role, request.status, request.payload as Record<string, unknown>)) {
       throw new PairedSwapError("Esta troca casada já foi processada ou aplicada ao cronograma.");
     }
-    if (status === "Aprovado" && ((expectedStage && expectedStage !== currentStage) || (isAdmin && currentStage !== "WFM" && !expectedStage))) {
-      throw new PairedSwapError("Reabra a solicitação para confirmar a etapa atual da troca casada.");
+    // Bind older admin clients to a single stage so a retry cannot grant final approval.
+    const approvalStage = expectedStage ?? (isAdmin ? "SUPERVISOR" : undefined);
+    if (status === "Aprovado" && approvalStage && approvalStage !== currentStage) {
+      throw new PairedSwapError(expectedStage
+        ? "A etapa da troca casada mudou. Reabra a solicitação para conferir a etapa atual."
+        : "Atualize a página da Esteira para confirmar a aprovação nesta etapa da troca casada.");
     }
     const needsSupervisor = !adminRejection && !(status === "Cancelado" && request.requesterId === userId) && !(status === "Recusado" && currentStage === "PARTNER");
     const requiresSupervisor = currentStage === "WFM" ? !payload.supervisorApprovedByAdmin : !isAdmin;

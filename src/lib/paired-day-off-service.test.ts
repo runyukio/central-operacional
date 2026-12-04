@@ -171,7 +171,7 @@ test("admin can approve each paired swap stage without recording consent on the 
   mockPrismaDelegate(t, "user", { findUnique: async () => ({ id: "admin-user", name: "Admin", email: adminActor.email, role: { name: "ADMIN" }, status: "ACTIVE", employeeProfile: null }) });
   mockPrismaDelegate(t, "request", { findFirst: async () => state.request, findMany: async () => [state.request], count: async () => 1, groupBy: async () => [] });
   mockPrismaDelegate(t, "employeeProfile", { findMany: async () => [] });
-  await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado"), /confirmar a etapa atual/);
+  await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado"), /Atualize a página da Esteira/);
   for (const stage of ["PARTNER", "SUPERVISOR"] as const) {
     assert.equal(state.request.payload.stage, stage);
     const detail = await getOperationalRequest(adminActor, "swap");
@@ -185,7 +185,7 @@ test("admin can approve each paired swap stage without recording consent on the 
     assert.ok(approval && approval !== "FORBIDDEN" && "data" in approval, JSON.stringify(approval));
     assert.equal(approval.scheduleUpdated, false);
     assert.equal(approval.data.payload?.stage, stage === "PARTNER" ? "SUPERVISOR" : "WFM");
-    await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado", undefined, stage), /confirmar a etapa atual/);
+    await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado", undefined, stage), /etapa da troca casada mudou/);
     assert.deepEqual(state.schedules, original);
   }
   assert.equal(state.request.payload.partnerAcceptedAt, null);
@@ -235,6 +235,31 @@ test("admin can reject at the final stage with a reason and without changing sch
   assert.equal(state.histories.length, 0);
 });
 
+test("an admin approval without a stage advances supervision once and never applies schedules", async t => {
+  const { state } = fixture(t);
+  await createPairedSwap("requester-user", input);
+  await updatePairedSwap(partnerActor, "partner-user", "swap", "Aprovado");
+  const original = structuredClone(state.schedules);
+  mockPrismaDelegate(t, "user", { findUnique: async () => ({
+    id: "admin-user", name: "Admin", email: adminActor.email, role: { name: "ADMIN" }, status: "ACTIVE", employeeProfile: null
+  }) });
+  mockPrismaDelegate(t, "request", { findFirst: async () => state.request });
+
+  const result = await updateOperationalRequestStatus(adminActor, "swap", "Aprovado", undefined, {});
+  assert.ok(result && typeof result === "object" && "data" in result, JSON.stringify(result));
+  assert.equal(result.data.status, "Em análise");
+  assert.equal(result.data.payload?.stage, "WFM");
+  assert.equal(result.scheduleUpdated, false);
+  assert.equal(state.request.payload.supervisorApprovedById, "admin-user");
+
+  const retry = await updateOperationalRequestStatus(adminActor, "swap", "Aprovado", undefined, {});
+  assert.ok(retry && typeof retry === "object" && "error" in retry);
+  assert.match(retry.error ?? "", /Atualize a página da Esteira/);
+  assert.equal(state.request.payload.stage, "WFM");
+  assert.equal(state.requestHistories.filter(row => row.action === "Aprovação administrativa da etapa da supervisão").length, 1);
+  assert.deepEqual(state.schedules, original);
+});
+
 test("admin final approval preserves required acceptances, responsible supervisor and schedule validation", async t => {
   const { state } = fixture(t);
   await createPairedSwap("requester-user", input);
@@ -244,12 +269,12 @@ test("admin final approval preserves required acceptances, responsible superviso
   const original = structuredClone(state.schedules);
   for (const patch of [{ requesterAcceptedAt: null }, { partnerAcceptedAt: null }, { supervisorApprovedAt: null }, { supervisorApprovedById: "unrelated-supervisor" }]) {
     state.request.payload = { ...payload, ...patch };
-    await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado"), /aceite do solicitante/);
+    await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado", undefined, "WFM"), /aceite do solicitante/);
     assert.deepEqual(state.schedules, original);
   }
   state.request.payload = payload;
   state.schedules[1].startsAt = "23:30";
-  await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado"), /cronograma mudou/);
+  await assert.rejects(updatePairedSwap(adminActor, "admin-user", "swap", "Aprovado", undefined, "WFM"), /cronograma mudou/);
   assert.equal(state.request.status, "EM_ANALISE");
   assert.equal(state.histories.length, 0);
 });
