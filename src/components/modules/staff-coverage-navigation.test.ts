@@ -4,10 +4,15 @@ import test from "node:test";
 import { canAccessAdsCapacity } from "../../lib/ads-capacity-permissions";
 import { canAccessAdsStaffCoverage, canAccessPerformance } from "../../lib/permissions";
 
-test("Necessidade opens on STAFF and offers only the STAFF tab", () => {
+test("Necessidade opens on STAFF and offers Agents and ADS only to authorized ADMIN users", () => {
   const source = readFileSync(new URL("./staff-coverage-page.tsx", import.meta.url), "utf8");
-  assert.match(source, /const visibleCoverageViews = \["STAFF"\] as const/);
-  assert.match(source, /useState<"AGENTS" \| "STAFF" \| "ADS">\("STAFF"\)/);
+  const route = readFileSync(new URL("../../app/(app)/staff-cobertura/page.tsx", import.meta.url), "utf8");
+  assert.match(route, /const isAdmin = normalizeAccessRole\(session\?\.user\?\.role\) === "ADMIN"/);
+  assert.match(route, /canViewAgents=\{isAdmin\}/);
+  assert.match(route, /canPlanAds=\{isAdmin && canAccessAdsCapacity/);
+  assert.match(source, /useState<CoverageView>\("STAFF"\)/);
+  assert.match(source, /if \(canViewAgents\) visibleCoverageViews\.unshift\("AGENTS"\)/);
+  assert.match(source, /if \(canPlanAds\) visibleCoverageViews\.push\("ADS"\)/);
   assert.match(source, /visibleCoverageViews\.map/);
   assert.match(source, /if \(view === "AGENTS"\) void loadCoverage\(\)/);
 });

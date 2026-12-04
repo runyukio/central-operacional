@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 
 import { EmptyState, PageHeader, Panel, StatCard, StatusBadge } from "@/components/ui/primitives";
-import { EQUIPMENT_ENABLED } from "@/lib/equipment-feature";
 import { cn } from "@/lib/utils";
 
 type ProfilePayload = {
@@ -469,8 +468,8 @@ export function EmployeeProfilePage({ employeeId }: { employeeId?: string }) {
           </Panel>
         </div>
 
-        <div className={cn("grid min-w-0 gap-4 xl:col-span-12", EQUIPMENT_ENABLED && "xl:grid-cols-2")}>
-          {EQUIPMENT_ENABLED ? (
+        <div className={cn("grid min-w-0 gap-4 xl:col-span-12", data.viewer.role === "ADMIN" && "xl:grid-cols-2")}>
+          {data.viewer.role === "ADMIN" ? (
             <Panel title="Equipamentos" action="Ver todos" actionOnClick={() => window.location.assign(profileLinks.equipment)}>
               {data.equipments.items.length ? (
                 <div className="grid gap-2">

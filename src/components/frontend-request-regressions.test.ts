@@ -5,8 +5,6 @@ import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { createClientRequestGate } from "../lib/client-request-gate";
-import { EQUIPMENT_ENABLED } from "../lib/equipment-feature";
-import { FORECAST_ENABLED } from "../lib/forecast-feature";
 
 // Execute the real callback bodies with controlled transport/state, without a
 // browser session, database, or modifications to operational records.
@@ -105,7 +103,7 @@ test("Performance retains Real Time fallback only for hourly actuals, never for 
   })(), undefined);
 });
 
-test("Performance keeps queues, agents, supervisors and quality without showing Forecast or WFH", () => {
+test("Performance shows Forecast only to ADMIN and retains the other tabs", () => {
   const { source, declaration } = componentSource("PerformanceAutomationPage");
   const labels: string[] = [];
   function visit(node: ts.Node) {
@@ -116,26 +114,25 @@ test("Performance keeps queues, agents, supervisors and quality without showing 
       assert.ok(label?.initializer && ts.isStringLiteral(label.initializer));
       if (label.initializer.text === "Forecast") {
         assert.ok(ts.isConditionalExpression(node.parent));
-        assert.equal(node.parent.condition.getText(source), "FORECAST_ENABLED");
-        if (!FORECAST_ENABLED) return;
+        assert.equal(node.parent.condition.getText(source), "canViewForecast");
       }
       labels.push(label.initializer.text);
     }
     ts.forEachChild(node, visit);
   }
   visit(declaration);
-  assert.deepEqual(labels, ["Dados de fila", "Agentes", "Supervisores", "Qualidade"]);
-  assert.match(declaration.getText(source), /if \(!FORECAST_ENABLED \|\| activeTab !== "forecast"\) return/);
+  assert.deepEqual(labels, ["Dados de fila", "Agentes", "Supervisores", "Forecast", "Qualidade"]);
+  assert.match(declaration.getText(source), /if \(!canViewForecast \|\| activeTab !== "forecast"\) return/);
   assert.doesNotMatch(source.getFullText(), /PerformanceWfhPanel|performance-wfh-panel|["']wfh["']/);
   const route = readFileSync(path.join(process.cwd(), "src/app/(app)/performance/page.tsx"), "utf8");
-  assert.match(route, /<PerformanceAutomationPage\s*\/>/);
+  assert.match(route, /<PerformanceAutomationPage canViewForecast=\{normalizeAccessRole\(session\?\.user\?\.role\) === "ADMIN"\} \/>/);
   assert.doesNotMatch(route, /initialTab|["']wfh["']/);
   assert.match(declaration.getText(source), /useState<PerformanceTab>\("queue"\)/);
   const profile = readFileSync(path.join(process.cwd(), "src/components/employee-profile-page.tsx"), "utf8");
   assert.doesNotMatch(profile, /view=wfh/);
 });
 
-test("profile hides the equipment and Performance panels and keeps the other sections and top indicators", () => {
+test("profile shows equipment only to ADMIN and keeps the other sections and indicators", () => {
   const { source, declaration } = componentSource("EmployeeProfilePage");
   const panelTitles: string[] = [];
   let indicatorCount = 0;
@@ -149,7 +146,7 @@ test("profile hides the equipment and Performance panels and keeps the other sec
         );
         if (title?.initializer) {
           const titleText = title.initializer.getText(source);
-          if (titleText !== '"Equipamentos"' || EQUIPMENT_ENABLED) panelTitles.push(titleText);
+          panelTitles.push(titleText);
         }
       }
     }
@@ -157,8 +154,8 @@ test("profile hides the equipment and Performance panels and keeps the other sec
   }
   visit(declaration);
   assert.equal(panelTitles.includes('"Performance"'), false);
-  assert.equal(panelTitles.includes('"Equipamentos"'), false);
-  assert.match(declaration.getText(source), /\{EQUIPMENT_ENABLED \? \(\s*<Panel title="Equipamentos"/);
+  assert.equal(panelTitles.includes('"Equipamentos"'), true);
+  assert.match(declaration.getText(source), /\{data\.viewer\.role === "ADMIN" \? \(\s*<Panel title="Equipamentos"/);
   for (const title of ["Dados Operacionais", "Solicitações", "Feedback / Humor", "Dados Cadastrais"]) {
     assert.ok(panelTitles.includes(JSON.stringify(title)), `Missing profile section: ${title}`);
   }

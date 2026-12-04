@@ -6,7 +6,6 @@ import type { AgentModerationDuration } from "@/lib/performance-moderation-durat
 import { formatSupervisorLatency, type SupervisorSla } from "@/lib/performance-supervisors-sla";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FORECAST_ENABLED } from "@/lib/forecast-feature";
 import { buildForecastDisplay, forecastCycleLabel, type ForecastDisplayRow, type ForecastPayload } from "@/lib/volume-forecast-display";
 import dynamic from "next/dynamic";
 import { useSpaceRead } from "./meu-espaco/shared";
@@ -301,7 +300,7 @@ const forecastHorizons = [7, 14];
 const hourMs = 60 * 60 * 1000;
 const dayMs = 24 * hourMs;
 
-export function PerformanceAutomationPage() {
+export function PerformanceAutomationPage({ canViewForecast }: { canViewForecast: boolean }) {
   const [activeTab, setActiveTab] = useState<PerformanceTab>("queue");
   const [queueGranularity, setQueueGranularity] = useState<PerformanceGranularity>("monthly");
   const [queueLob, setQueueLob] = useState("");
@@ -513,7 +512,7 @@ export function PerformanceAutomationPage() {
   }, [loadQueue]);
 
   useEffect(() => {
-    if (!FORECAST_ENABLED || activeTab !== "forecast") return;
+    if (!canViewForecast || activeTab !== "forecast") return;
     let timer: number | undefined;
     const refreshVisibleForecast = () => {
       if (timer !== undefined) window.clearInterval(timer);
@@ -532,7 +531,7 @@ export function PerformanceAutomationPage() {
       document.removeEventListener("visibilitychange", refreshVisibleForecast);
       forecastRequest.current?.abort();
     };
-  }, [activeTab, loadForecast, manualImportVersion]);
+  }, [activeTab, canViewForecast, loadForecast, manualImportVersion]);
 
   useEffect(() => {
     if (activeTab === "quality") void loadQuality();
@@ -582,8 +581,8 @@ export function PerformanceAutomationPage() {
   const queueRows = queuePayload?.trend ?? [];
   const baseQueueSummary = useMemo(() => summarizeQueueRows(basePayload?.queues ?? []), [basePayload]);
   const forecast = useMemo(
-    () => FORECAST_ENABLED ? buildForecastDisplay(forecastPayload, forecastHorizon, forecastView) : null,
-    [forecastPayload, forecastHorizon, forecastView]
+    () => canViewForecast ? buildForecastDisplay(forecastPayload, forecastHorizon, forecastView) : null,
+    [canViewForecast, forecastPayload, forecastHorizon, forecastView]
   );
 
   return (
@@ -624,7 +623,7 @@ export function PerformanceAutomationPage() {
         <TabButton active={activeTab === "queue"} icon={Rows3} label="Dados de fila" onClick={() => setActiveTab("queue")} />
         <TabButton active={activeTab === "agents"} icon={Users} label="Agentes" onClick={() => setActiveTab("agents")} />
         <TabButton active={activeTab === "supervisors"} icon={ShieldCheck} label="Supervisores" onClick={() => setActiveTab("supervisors")} />
-        {FORECAST_ENABLED ? <TabButton active={activeTab === "forecast"} icon={LineChartIcon} label="Forecast" onClick={() => setActiveTab("forecast")} /> : null}
+        {canViewForecast ? <TabButton active={activeTab === "forecast"} icon={LineChartIcon} label="Forecast" onClick={() => setActiveTab("forecast")} /> : null}
         <TabButton active={activeTab === "quality"} icon={ShieldCheck} label="Qualidade" onClick={() => setActiveTab("quality")} />
       </div>
 
@@ -696,7 +695,7 @@ export function PerformanceAutomationPage() {
           onEndDateChange={setSupervisorEndDate}
           onRefresh={() => void loadSupervisors()}
         />
-      ) : FORECAST_ENABLED && activeTab === "forecast" && forecast ? (
+      ) : canViewForecast && activeTab === "forecast" && forecast ? (
         <ForecastViewPanel
           loading={loadingForecast && !forecastPayload}
           model={forecast}

@@ -115,26 +115,27 @@ test("Rifa removida não aparece no menu nem permite acesso direto por qualquer 
   }
 });
 
-test("Real Time e Meu Real Time ficam ocultos e sem acesso direto para todos os perfis", () => {
-  for (const role of allAppRoles) {
+test("abas reexibidas aparecem no menu apenas para ADMIN", () => {
+  const restoredPaths = ["/real-time", "/meu-real-time", "/captura-horas/atividade", "/mural", "/adiantamento", "/equipamentos"];
+  const restrictedPaths = ["/real-time", "/meu-real-time", "/captura-horas/atividade", "/equipamentos",
+    "/api/realtime-hours/activity", "/api/equipment", "/api/equipment-tickets", "/api/performance/forecast"];
+
+  for (const role of [...allAppRoles, "Administrador", "Admin Central"]) {
+    const expected = normalizeAccessRole(role) === "ADMIN";
     const user = { role, lob: "ADS", roleTitle: "Agente", status: "ACTIVE" };
     const items = getNavSections(user).flatMap((section) => section.items);
-    for (const href of ["/real-time", "/meu-real-time"]) {
-      assert.equal(items.some((item) => item.href === href), false, `${role}: ${href}`);
-      assert.equal(canAccessPathForRole(href, user), false, `${role}: ${href}`);
-      assert.equal(canAccessPathForRole(`${href}/qualquer`, user), false, `${role}: ${href}/qualquer`);
+    for (const href of restoredPaths) {
+      assert.equal(items.some((item) => item.href === href), expected, `${role}: ${href}`);
+    }
+    for (const href of restrictedPaths) {
+      assert.equal(canAccessPathForRole(href, user), expected, `${role}: ${href}`);
     }
   }
 
-  const admin = { role: "ADMIN", status: "ACTIVE" };
-  for (const href of ["/captura-horas", "/performance"]) {
-    assert.equal(getNavItems(admin).some((item) => item.href === href), true, href);
-    assert.equal(canAccessPathForRole(href, admin), true, href);
-  }
-  assert.equal(canAccessPathForRole("/api/realtime/latest", admin), true);
   const collaborator = { role: "COLABORADOR", status: "ACTIVE" };
   assert.equal(getNavItems(collaborator).some((item) => item.href === "/minhas-horas"), true);
   assert.equal(canAccessPathForRole("/minhas-horas", collaborator), true);
+  assert.equal(canAccessPathForRole("/api/realtime/latest", "ADMIN"), true);
 });
 
 test("POC ADS acessa Meus Dados sem acesso à Performance geral", () => {
@@ -341,14 +342,6 @@ test("GLOBAL visualiza a operação sem alterar dados", () => {
   for (const capability of ["STAFF_COVERAGE_MANAGE", "EMPLOYEE_EDIT", "EMPLOYEE_ROLE_EDIT", "SCHEDULE_EDIT", "WORK_HOURS_EDIT", "BILLING_MANAGE", "FINANCE_MANAGE", "ADVANCE_MANAGE", "EQUIPMENT_MANAGE", "SETTINGS", "USERS_MANAGE"] as const) {
     assert.equal(roleHasCapability("GLOBAL", capability), false, capability);
   }
-});
-
-test("Equipamentos e Logística fica oculto para todos os perfis", () => {
-  for (const role of allAppRoles) {
-    assert.equal(getNavItems(role).some((item) => item.href === "/equipamentos"), false, role);
-  }
-  assert.equal(getNavItems("ADMIN").some((item) => item.href === "/configuracoes"), true);
-  assert.equal(getNavItems("TI").some((item) => item.href === "/meu-perfil"), true);
 });
 
 test("Coordenador e Gerente usam a matriz de GESTOR", () => {

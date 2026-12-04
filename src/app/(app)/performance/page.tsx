@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth";
 
 import { PerformanceAutomationPage, PerformanceRestrictedPage } from "@/components/performance-automation-page";
+import { normalizeAccessRole } from "@/lib/access-control";
 import { authOptions } from "@/lib/auth-options";
 import { canAccessPerformance } from "@/lib/permissions";
 
@@ -13,5 +14,5 @@ export default async function PerformanceRoute() {
     return <PerformanceRestrictedPage />;
   }
 
-  return <PerformanceAutomationPage />;
+  return <PerformanceAutomationPage canViewForecast={normalizeAccessRole(session?.user?.role) === "ADMIN"} />;
 }

@@ -1,6 +1,5 @@
 import type { AppRole } from "@/lib/demo-auth";
 import { rolesWithCapability } from "@/lib/access-control";
-import { EQUIPMENT_ENABLED } from "@/lib/equipment-feature";
 import { canAccessMeuEspaco, meuEspacoRoles } from "@/lib/meu-espaco-access";
 import {
   canAccessOwnPerformance,
@@ -11,7 +10,6 @@ import {
   normalizeRole,
   type PermissionUser
 } from "@/lib/permissions";
-import { REALTIME_ENABLED } from "@/lib/realtime-feature";
 import {
   canAccessOwnRealtimeHours,
   canAccessRealtimeHoursActivity,
@@ -24,7 +22,7 @@ export type NavItem = {
   href: string;
   icon: string;
   roles: AppRole[];
-  hidden?: boolean;
+  adminOnly?: boolean;
 };
 
 export type NavSection = {
@@ -44,9 +42,9 @@ export const navSections: NavSection[] = [
     label: "Operação",
     items: [
       { label: "Central Operacional", href: "/central-operacional", icon: "LayoutDashboard", roles: rolesWithCapability("CENTRAL") },
-      { label: "Real Time", href: "/real-time", icon: "MonitorCog", roles: rolesWithCapability("REALTIME_QUEUES"), hidden: !REALTIME_ENABLED },
+      { label: "Real Time", href: "/real-time", icon: "MonitorCog", roles: rolesWithCapability("REALTIME_QUEUES"), adminOnly: true },
       { label: "Captura de Horas", href: "/captura-horas", icon: "Clock", roles: rolesWithCapability("CAPTURE") },
-      { label: "Atividades", href: "/captura-horas/atividade", icon: "MonitorCog", roles: workstationActivityRoles, hidden: true },
+      { label: "Atividades", href: "/captura-horas/atividade", icon: "MonitorCog", roles: workstationActivityRoles, adminOnly: true },
       { label: "Necessidade", href: "/staff-cobertura", icon: "UsersRound", roles: rolesWithCapability("STAFF_COVERAGE") },
       { label: "Performance", href: "/performance", icon: "Trophy", roles: rolesWithCapability("PERFORMANCE") },
       { label: "Meus Dados", href: "/performance/meus-dados", icon: "ChartNoAxesCombined", roles: personalRoles }
@@ -66,19 +64,19 @@ export const navSections: NavSection[] = [
     label: "Rotina",
     items: [
       { label: "Meu Espaço", href: "/meu-espaco", icon: "LayoutDashboard", roles: [...meuEspacoRoles] },
-      { label: "Meu Real Time", href: "/meu-real-time", icon: "MonitorCog", roles: personalRoles, hidden: !REALTIME_ENABLED },
+      { label: "Meu Real Time", href: "/meu-real-time", icon: "MonitorCog", roles: personalRoles, adminOnly: true },
       { label: "Minhas Horas", href: "/minhas-horas", icon: "Clock", roles: personalRoles },
       { label: "Horas Operacionais", href: "/horas-operacionais", icon: "Clock", roles: rolesWithCapability("WORK_HOURS_VIEW") },
       { label: "Report de Turno", href: "/report-turno", icon: "ClipboardCheck", roles: shiftReportRoles },
       { label: "Esteiras", href: "/esteiras", icon: "KanbanSquare", roles: rolesWithCapability("PIPELINES") },
-      { label: "Mural", href: "/mural", icon: "Megaphone", roles: personalRoles, hidden: true },
+      { label: "Mural", href: "/mural", icon: "Megaphone", roles: personalRoles, adminOnly: true },
       { label: "Feedback Anônimo", href: "/feedback-anonimo", icon: "MessageCircleQuestion", roles: rolesWithCapability("FEEDBACK_SUBMIT") }
     ]
   },
   {
     label: "Financeiro",
     items: [
-      { label: "Adiantamento", href: "/adiantamento", icon: "Coins", roles: rolesWithCapability("ADVANCE_VIEW"), hidden: true },
+      { label: "Adiantamento", href: "/adiantamento", icon: "Coins", roles: rolesWithCapability("ADVANCE_VIEW"), adminOnly: true },
       { label: "Billing", href: "/billing", icon: "Coins", roles: rolesWithCapability("BILLING_VIEW") },
       { label: "Financeiro", href: "/financeiro", icon: "FileBarChart", roles: rolesWithCapability("FINANCE_VIEW") }
     ]
@@ -86,7 +84,7 @@ export const navSections: NavSection[] = [
   {
     label: "Suporte",
     items: [
-      { label: "Equipamentos e Logística", href: "/equipamentos", icon: "MonitorCog", roles: rolesWithCapability("EQUIPMENT_VIEW"), hidden: !EQUIPMENT_ENABLED },
+      { label: "Equipamentos e Logística", href: "/equipamentos", icon: "MonitorCog", roles: rolesWithCapability("EQUIPMENT_VIEW"), adminOnly: true },
       { label: "Configurações", href: "/configuracoes", icon: "Settings", roles: rolesWithCapability("SETTINGS") }
     ]
   }
@@ -99,7 +97,7 @@ export function getNavItems(userOrRole?: string | PermissionUser) {
   const normalizedRole = normalizeRole(user?.role);
   const permissionUser = { ...user, status: user?.status ?? "ACTIVE" };
   return navItems.filter((item) => {
-    if (item.hidden) return false;
+    if (item.adminOnly && normalizedRole !== "ADMIN") return false;
     if (item.href === "/meu-espaco") return canAccessMeuEspaco(permissionUser);
     if (item.href === "/meu-real-time") return canAccessOwnRealtimeHours(permissionUser);
     if (item.href === "/captura-horas/atividade") return canAccessRealtimeHoursActivity(permissionUser);
@@ -132,8 +130,8 @@ export function canAccessPathForRole(pathname: string, userOrRole?: string | Per
   const permissionUser = { ...user, status: user?.status ?? "ACTIVE" };
 
   if (pathname === "/" || pathname === "/alterar-senha") return true;
-  if (pathname === "/real-time" || pathname.startsWith("/real-time/")) return REALTIME_ENABLED && canAccessRealTimeQueues(permissionUser);
-  if (pathname === "/meu-real-time" || pathname.startsWith("/meu-real-time/")) return REALTIME_ENABLED && canAccessOwnRealtimeHours(permissionUser);
+  if (pathname === "/real-time" || pathname.startsWith("/real-time/")) return normalizedRole === "ADMIN" && canAccessRealTimeQueues(permissionUser);
+  if (pathname === "/meu-real-time" || pathname.startsWith("/meu-real-time/")) return normalizedRole === "ADMIN" && canAccessOwnRealtimeHours(permissionUser);
   if (pathname === "/api/realtime/me" || pathname.startsWith("/api/realtime/me/")) return canAccessOwnRealtimeHours(permissionUser);
   if (pathname === "/weekly-quality-report" || pathname.startsWith("/weekly-quality-report/") || pathname === "/api/quality-weekly" || pathname.startsWith("/api/quality-weekly/")) return normalizedRole === "ADMIN" || normalizedRole === "WFM";
   if (pathname === "/api/employees/reset-password" || pathname.startsWith("/api/employees/reset-password/")) return canResetEmployeePassword(permissionUser);
@@ -145,6 +143,14 @@ export function canAccessPathForRole(pathname: string, userOrRole?: string | Per
     || pathname === "/api/performance/me"
     || pathname.startsWith("/api/performance/me/")
   ) return canAccessOwnPerformance(permissionUser);
+
+  if (
+    pathname === "/performance/forecast"
+    || pathname === "/api/performance/forecast"
+    || ["/equipamentos", "/api/equipment", "/api/equipment-tickets"].some(
+      (path) => pathname === path || pathname.startsWith(`${path}/`)
+    )
+  ) return normalizedRole === "ADMIN";
 
   if (normalizedRole === "CLIENT") {
     if (pathname === "/staff-cobertura" || pathname.startsWith("/staff-cobertura/") || pathname === "/api/staff-coverage" || pathname.startsWith("/api/staff-coverage/")) return canAccessStaffCoverage(permissionUser);
@@ -163,7 +169,7 @@ export function canAccessPathForRole(pathname: string, userOrRole?: string | Per
     || pathname.startsWith("/captura-horas/atividade/")
     || pathname === "/api/realtime-hours/activity"
     || pathname.startsWith("/api/realtime-hours/activity/")
-  ) return false;
+  ) return normalizedRole === "ADMIN" && canAccessRealtimeHoursActivity(permissionUser);
   if (pathname === "/captura-horas" || pathname.startsWith("/captura-horas/")) return canAccessRealtimeHoursCapture(permissionUser);
 
   const protectedItem = navItems.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));

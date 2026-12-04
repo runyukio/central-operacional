@@ -74,45 +74,19 @@ test("Rifa encerrada bloqueia links antigos e todos os métodos sem consultar se
   }
 });
 
-test("Forecast desativado retorna 410 na rota exata antes da autenticação", async () => {
-  const response = await requestAs("/api/performance/forecast?lob=ADS");
-  assert.equal(response.status, 410);
-  assert.equal(response.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(await response.json(), {
-    success: false,
-    error: "O Forecast está desativado.",
-    message: "O Forecast está desativado."
-  });
+test("rotas reabertas exigem autenticação e cargo ADMIN", async () => {
+  const pages = ["/real-time", "/meu-real-time", "/captura-horas/atividade", "/equipamentos"];
+  const apis = ["/api/performance/forecast?lob=ADS", "/api/realtime-hours/activity",
+    "/api/equipment", "/api/equipment/export", "/api/equipment/template",
+    "/api/equipment/import/preview", "/api/equipment/import/commit", "/api/equipment-tickets"];
 
-  for (const path of ["/api/performance", "/api/performance/forecast-other", "/api/staff-coverage/ads/planning"]) {
-    assert.equal((await requestAs(path)).status, 401, path);
-  }
-});
-
-test("Equipamentos e Logística desativado bloqueia a página e as APIs para todos os métodos", async () => {
-  const routes = [
-    "/equipamentos",
-    "/equipamentos/antigo",
-    "/api/equipment",
-    "/api/equipment/export",
-    "/api/equipment/template",
-    "/api/equipment/import/preview",
-    "/api/equipment/import/commit",
-    "/api/equipment-tickets"
-  ];
-  const message = "O módulo de Equipamentos e Logística está desativado.";
-  for (const route of routes) {
-    for (const method of ["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD", "OPTIONS"]) {
-      const response = await middleware(new NextRequest(`http://localhost${route}`, { method }));
-      assert.equal(response.status, 410, `${method} ${route}`);
-      assert.equal(response.headers.get("Cache-Control"), "no-store");
-      assert.equal(response.headers.get("x-middleware-next"), null);
-      if (route.startsWith("/api/")) assert.equal((await response.json()).message, message);
-      else assert.equal(await response.text(), message);
+  for (const path of [...pages, ...apis]) {
+    assert.equal((await requestAs(path, { role: "ADMIN" })).headers.get("x-middleware-next"), "1", path);
+    const isApi = path.startsWith("/api/");
+    assert.equal((await requestAs(path)).status, isApi ? 401 : 307, path);
+    for (const role of ["WFM", "GESTOR", "SUPERVISOR", "TI", "COLABORADOR", "CLIENT", "GLOBAL"]) {
+      assert.equal((await requestAs(path, { role })).status, isApi ? 403 : 307, `${role}: ${path}`);
     }
-  }
-  for (const route of ["/api/requests", "/api/files/upload", "/api/equipment-other"]) {
-    assert.equal((await requestAs(route)).status, 401, route);
   }
 });
 
