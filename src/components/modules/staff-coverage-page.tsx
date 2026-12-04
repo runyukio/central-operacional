@@ -8,11 +8,14 @@ import { EmptyState, MetricPill, PageHeader, Panel, StatCard, StatusBadge } from
 import { cn } from "@/lib/utils";
 import { FormInput, IMPORT_PREVIEW_ROW_LIMIT, ImportIssueSummary, apiJson, coverageTerminology, currentOperationalDateInput, dateInputFromUtc, downloadFile, parseDateInput } from './shared';
 const AdsCapacityPanel = dynamic(() => import("./ads-capacity-panel").then((module) => module.AdsCapacityPanel), { loading: () => <p className="p-4 text-muted">Carregando planejamento ADS…</p> });
-const visibleCoverageViews = ["STAFF"] as const;
+type CoverageView = "AGENTS" | "STAFF" | "ADS";
 
-export function StaffCoveragePage() {
+export function StaffCoveragePage({ canViewAgents, canPlanAds }: { canViewAgents: boolean; canPlanAds: boolean }) {
+  const visibleCoverageViews: CoverageView[] = ["STAFF"];
+  if (canViewAgents) visibleCoverageViews.unshift("AGENTS");
+  if (canPlanAds) visibleCoverageViews.push("ADS");
   const staffInitialRange = currentMonthRemainingRange();
-  const [view, setView] = useState<"AGENTS" | "STAFF" | "ADS">("STAFF");
+  const [view, setView] = useState<CoverageView>("STAFF");
   const [payload, setPayload] = useState<StaffCoverageResponse | null>(null);
   const [staffPayload, setStaffPayload] = useState<RequiredStaffCoverageResponse | null>(null);
   const [filters, setFilters] = useState({
@@ -100,12 +103,12 @@ export function StaffCoveragePage() {
     setPage(1);
   };
 
-  const changeRequiredView = (nextView: "AGENTS" | "STAFF" | "ADS") => {
+  const changeRequiredView = (nextView: CoverageView) => {
     setView(nextView);
-    if (nextView === "STAFF" && !dateFilterTouched) {
-      setFilters((current) => ({ ...current, startDate: staffInitialRange.startDate, endDate: staffInitialRange.endDate }));
-      setPage(1);
-    }
+    if (dateFilterTouched || nextView === "ADS") return;
+    const dateRange = nextView === "STAFF" ? staffInitialRange : currentStaffCoverageWeekRange();
+    setFilters((current) => ({ ...current, ...dateRange }));
+    setPage(1);
   };
 
   const previewRequirementFile = async (file?: File | null) => {
@@ -888,6 +891,14 @@ function StaffCoverageSummaryList({ rows }: { rows: StaffCoverageSummaryRow[] })
   );
 }
 
+
+function currentStaffCoverageWeekRange() {
+  const start = parseDateInput(currentOperationalDateInput()) ?? new Date();
+  start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 6);
+  return { startDate: dateInputFromUtc(start), endDate: dateInputFromUtc(end) };
+}
 
 function currentMonthRemainingRange() {
   const start = parseDateInput(currentOperationalDateInput()) ?? new Date();

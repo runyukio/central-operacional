@@ -10,10 +10,6 @@ import { validateCurrentSessionToken } from "@/lib/session-validation";
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
-  if (pathname === "/api/realtime-hours/activity" || pathname.startsWith("/api/realtime-hours/activity/") ||
-      pathname === "/captura-horas/atividade" || pathname.startsWith("/captura-horas/atividade/")) {
-    return new NextResponse(null, { status: 404 });
-  }
   const disabledMessage = getDisabledFeatureMessage(pathname);
   if (disabledMessage) {
     const headers = { "Cache-Control": "no-store" };

@@ -40,7 +40,7 @@ import {
 } from "lucide-react";
 
 import { useTheme } from "@/components/theme-provider";
-import { EQUIPMENT_ENABLED } from "@/lib/equipment-feature";
+import { normalizeAccessRole } from "@/lib/access-control";
 import { getNavItems, getNavSections, navSections as allNavSections } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
@@ -146,8 +146,8 @@ export function AppShell({
   const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
-  const notifications = allNotifications.filter(({ href = "" }) =>
-    !/^\/mural(?:[/?#]|$)/.test(href) && (EQUIPMENT_ENABLED || !/^\/equipamentos(?:[/?#]|$)/.test(href))
+  const notifications = normalizeAccessRole(role) === "ADMIN" ? allNotifications : allNotifications.filter(
+    ({ href = "" }) => !/^\/(?:mural|equipamentos)(?:[/?#]|$)/.test(href)
   );
   const unreadNotifications = notifications.filter((notification) => !notification.isRead).length;
 
