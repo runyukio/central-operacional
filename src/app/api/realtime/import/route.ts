@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 
 import { getApiActor } from "@/lib/api-actor";
 import { canAccessRealTime } from "@/lib/permissions";
-import { REALTIME_ENABLED, REALTIME_IMPORT_DISABLED_MESSAGE } from "@/lib/realtime-feature";
+import { KAP_REALTIME_IMPORT_ENABLED, REALTIME_IMPORT_DISABLED_MESSAGE } from "@/lib/realtime-feature";
 import { importRealtimeSnapshot, validateRealtimeImportToken } from "@/lib/realtime-service";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,7 @@ const queueSheetAliases = new Set(["filas", "fila", "queue", "queues"]);
 const agentSheetAliases = new Set(["agentes", "agente", "agent", "agents", "auditor", "auditors", "auditores"]);
 
 export async function POST(request: Request) {
-  if (!REALTIME_ENABLED) {
+  if (!KAP_REALTIME_IMPORT_ENABLED) {
     return NextResponse.json({
       success: false,
       disabled: true,
